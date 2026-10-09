@@ -14,6 +14,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 name = "talk"
 required-features = ["load-onnxruntime"] # TODO: 将来的には`link-onnxruntime`でも動くようにする
 
+[[test]]
+name = "migraphx"
+required-features = ["load-onnxruntime"]
+
 [[bench]]
 name = "simulation"
 harness = false
@@ -61,7 +65,7 @@ num-integer.workspace = true
 num-traits.workspace = true
 once_cell.workspace = true
 open_jtalk.workspace = true
-ort = { workspace = true, features = ["std", "ndarray", "tracing", "api-17", "alternative-backend", "cuda", "directml"], default-features = false }
+ort = { workspace = true, features = ["std", "ndarray", "tracing", "api-17", "alternative-backend", "cuda", "directml", "migraphx"], default-features = false }
 ouroboros.workspace = true
 pastey.workspace = true
 phf = { workspace = true, features = ["macros"] }

@@ -30,6 +30,13 @@ cargo test # Rust APIのテストを実行
 cargo test -- --include-ignored # Rust APIとC APIをまとめてテスト
 ```
 
+MIGraphXを使うテストは、環境変数`VVCORE_TEST_MIGRAPHX_ONNXRUNTIME`でMIGraphXに対応したONNX Runtime 1.17以降を指定したときだけ実行されます。指定しないときは何もせずに成功します。使用するVVMは`VVCORE_TEST_MIGRAPHX_VVM`で変更できます。
+
+```bash
+VVCORE_TEST_MIGRAPHX_ONNXRUNTIME=/path/to/libonnxruntime.so \
+  cargo test -p voicevox_core --features load-onnxruntime --test migraphx -- --nocapture
+```
+
 [`--include-ignored`]: https://doc.rust-lang.org/reference/attributes/testing.html#the-ignore-attribute
 [C API]: ./crates/voicevox_core_c_api/
 
