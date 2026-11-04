@@ -92,11 +92,14 @@ impl<R: InferenceRuntime, I: InferenceInputSignature> InferenceSessionCell<R, I>
     pub(in super::super) async fn run<A: super::AsyncExt>(
         self,
         input: I,
+        shrunk_memory: bool,
         cancellable: A::Cancellable,
     ) -> crate::Result<<I::Signature as InferenceSignature>::Output> {
         async {
             let ctx = input.make_run_context::<R>(self.inner.clone())?;
-            A::run_session::<R>(ctx, cancellable).await?.try_into()
+            A::run_session::<R>(ctx, shrunk_memory, cancellable)
+                .await?
+                .try_into()
         }
         .await
         .map_err(|source| ErrorRepr::RunModel { note: None, source })
