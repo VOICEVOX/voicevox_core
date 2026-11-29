@@ -10,10 +10,11 @@ use futures_core::{FusedStream, Stream};
 use futures_lite::FutureExt as _;
 use futures_util::TryFutureExt as _;
 use std::{
+    cmp,
     fmt::{self, Debug},
     iter,
     marker::PhantomData,
-    num::Saturating,
+    num::{NonZero, Saturating},
     pin::Pin,
     sync::Arc,
     task::{Context, Poll, ready},
@@ -30,7 +31,7 @@ use crate::{
     collections::{NonEmptyIterator as _, NonEmptySlice, NonEmptyVec},
     core::{
         Array1ExtForPostProcess as _, Array1ExtForPreProcess as _, ArrayExt as _,
-        adjust::{MARGIN, PADDING_FRAME_LENGTH},
+        adjust::{MARGIN, PADDING_FRAME_LENGTH, estimate_actual_sampling_rate},
         devices::{self, DeviceSpec, GpuSpec},
         ensure_minimum_phoneme_length, ensure_non_nan_finite, ensure_positive_finite,
         infer::{
@@ -67,7 +68,7 @@ use crate::{
         to_s16le_pcm, wav_from_s16le,
     },
     error::ErrorRepr,
-    frame::{DEFAULT_SAMPLING_RATE, WAVE_SAMPLES_PER_FRAME},
+    frame::{DEFAULT_SAMPLING_RATE, TALK_WAVE_SAMPLES_PER_FRAME},
     future::FutureExt as _,
     numerics::{non_nan_finite_f32, positive_finite_f32},
 };
@@ -484,6 +485,7 @@ trait AsInner {
         Ok(to_s16le_pcm(
             wave.as_slice()
                 .expect("`trim_margin_from_wave` should just trim an array"),
+            DEFAULT_SAMPLING_RATE,
             audio.pcm_options(),
         ))
     }
@@ -509,7 +511,7 @@ trait AsInner {
                 )
                 .await?;
             return Ok(wav_from_s16le(
-                &to_s16le_pcm(wave, audio_query.pcm_options()),
+                &to_s16le_pcm(wave, DEFAULT_SAMPLING_RATE, audio_query.pcm_options()),
                 audio_query.output_sampling_rate.get().get(),
                 audio_query.output_stereo,
             ));
@@ -1017,13 +1019,11 @@ trait AsInner {
             volumes,
         } = frame_audio_query.into();
 
-        let wave = &if frame_phonemes.is_empty() && f0s.is_empty() && volumes.is_empty() {
-            // 一貫性の観点から、推論を行わない場合でも`StyleNotFound`エラーが出るようにする。
-            // FIXME ↓ `FrameDecodeDomain`の間違い
-            self.status().ids_for::<SingingTeacherV1Domain>(style_id)?;
-            vec![]
-        } else {
-            self.status()
+        let frame_length = cmp::max(frame_phonemes.len(), cmp::max(f0s.len(), volumes.len()));
+
+        let pcm = &if let Some(frame_length) = NonZero::new(frame_length) {
+            let wave = &self
+                .status()
                 .sf_decode::<Self::Async>(
                     frame_phonemes,
                     f0s,
@@ -1046,11 +1046,21 @@ trait AsInner {
                     }
                     err
                 })?
-                .into_vec()
+                .into_vec();
+
+            let actual_sampling_rate =
+                estimate_actual_sampling_rate(wave.len(), frame_length, "sf_decode")?;
+
+            to_s16le_pcm(wave, actual_sampling_rate, frame_audio_query.pcm_options())
+        } else {
+            // 一貫性の観点から、推論を行わない場合でも`StyleNotFound`エラーが出るようにする。
+            // FIXME ↓ `FrameDecodeDomain`の間違い
+            self.status().ids_for::<SingingTeacherV1Domain>(style_id)?;
+            vec![]
         };
 
         Ok(wav_from_s16le(
-            &to_s16le_pcm(wave, frame_audio_query.pcm_options()),
+            pcm,
             frame_audio_query.output_sampling_rate.get().get(),
             frame_audio_query.output_stereo,
         ))
@@ -1442,8 +1452,8 @@ impl<R: InferenceRuntime> Status<R> {
             let len = output.len();
             return Ok(output
                 .slice_move(ndarray::s![
-                    PADDING_FRAME_LENGTH * WAVE_SAMPLES_PER_FRAME
-                        ..len - PADDING_FRAME_LENGTH * WAVE_SAMPLES_PER_FRAME,
+                    PADDING_FRAME_LENGTH * TALK_WAVE_SAMPLES_PER_FRAME
+                        ..len - PADDING_FRAME_LENGTH * TALK_WAVE_SAMPLES_PER_FRAME,
                 ])
                 .as_standard_layout()
                 .into_owned()
@@ -1703,7 +1713,7 @@ impl<'a, A: AsyncExt> SynthesisStreamInner<'a, A> {
             .await?;
         let full_frames = audio_feature.len();
         let render_frames = full_frames - offset_frames;
-        let render_wave_length = render_frames * WAVE_SAMPLES_PER_FRAME;
+        let render_wave_length = render_frames * TALK_WAVE_SAMPLES_PER_FRAME;
         let output_sampling_rate = audio_query.output_sampling_rate.get().get();
         let output_stereo = audio_query.output_stereo;
         let num_channels: u16 = if output_stereo { 2 } else { 1 };
@@ -4423,9 +4433,10 @@ mod tests {
         AccentPhrase, FramePhoneme, Note, NoteId, Result, Score, StyleId,
         asyncs::BlockingThreadPool,
         engine::{WAV_PREFIX_LEN, talk::Mora},
-        frame::WAVE_SAMPLES_PER_FRAME,
+        frame::TALK_WAVE_SAMPLES_PER_FRAME,
         macros::tests::assert_debug_fmt_eq,
         numerics::non_zero,
+        test_util::EXPECTED_SONG_WAVE_SAMPLES_PER_FRAME,
         wav_from_s16le,
     };
     use ::test_util::OPEN_JTALK_DIC_DIR;
@@ -4634,7 +4645,10 @@ mod tests {
             .await;
 
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(result.unwrap().len(), F0_LENGTH * WAVE_SAMPLES_PER_FRAME);
+        assert_eq!(
+            result.unwrap().len(),
+            F0_LENGTH * TALK_WAVE_SAMPLES_PER_FRAME
+        );
     }
 
     #[rstest]
@@ -4768,7 +4782,11 @@ mod tests {
             .await;
 
         assert!(result.is_ok(), "{result:?}");
-        assert_eq!(result.unwrap().len(), F0_LENGTH * WAVE_SAMPLES_PER_FRAME);
+
+        assert_eq!(
+            result.unwrap().len(),
+            F0_LENGTH * EXPECTED_SONG_WAVE_SAMPLES_PER_FRAME,
+        );
     }
 
     type TextConsonantVowelData = [(
@@ -5285,8 +5303,9 @@ mod tests {
                 fact: None,
                 ds64_sample_count: None,
                 data_offset: WAV_PREFIX_LEN as _,
-                data_length: (num_total_frames * WAVE_SAMPLES_PER_FRAME * mem::size_of::<i16>())
-                    as _,
+                data_length: (num_total_frames
+                    * TALK_WAVE_SAMPLES_PER_FRAME
+                    * mem::size_of::<i16>()) as _,
                 chunks_before: vec![],
                 chunks_after: vec![],
             },

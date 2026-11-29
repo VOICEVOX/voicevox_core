@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <stdint.h>
 
 bool initialize(bool use_gpu, int cpu_num_threads, bool load_all_models);
@@ -11,6 +12,9 @@ void finalize();
 const char *metas();
 
 const char *supported_devices();
+
+void set_expected_wave_samples_per_frame(
+    size_t expected_wave_samples_per_frame);
 
 bool yukarin_s_forward(int64_t length, int64_t *phoneme_list,
                        int64_t *speaker_id, float *output);

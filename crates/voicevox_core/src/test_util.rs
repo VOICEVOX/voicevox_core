@@ -1,6 +1,8 @@
 use ::test_util::SAMPLE_VOICE_MODEL_FILE_PATH;
 
-use crate::Result;
+use crate::{FRAME_RATE, Result};
+
+pub(crate) const EXPECTED_SONG_WAVE_SAMPLES_PER_FRAME: usize = (24000. / FRAME_RATE) as _;
 
 impl crate::blocking::VoiceModelFile {
     pub(crate) fn sample() -> Result<Self> {

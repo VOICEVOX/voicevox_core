@@ -89,6 +89,8 @@ impl assert_cdylib::TestCase for TestCase {
         };
 
         let wave = {
+            // SAFETY: `set_expected_wave_samples_per_frame` requires no preconditions.
+            unsafe { lib.set_expected_wave_samples_per_frame(WAVE_SAMPLES_PER_FRAME) }
             let mut wave =
                 vec![0.; WAVE_SAMPLES_PER_FRAME * EXAMPLE_DATA.decode.f0_length as usize];
             assert!(unsafe {
@@ -127,6 +129,8 @@ impl assert_cdylib::TestCase for TestCase {
                     audio_feature.as_mut_ptr(),
                 )
             });
+            // SAFETY: `set_expected_wave_samples_per_frame` requires no preconditions.
+            unsafe { lib.set_expected_wave_samples_per_frame(WAVE_SAMPLES_PER_FRAME) }
             assert!(unsafe {
                 // SAFETY:
                 // - The inputs are valid and consistent.
@@ -167,6 +171,8 @@ impl assert_cdylib::TestCase for TestCase {
                     audio_feature.as_mut_ptr(),
                 )
             });
+            // SAFETY: `set_expected_wave_samples_per_frame` requires no preconditions.
+            unsafe { lib.set_expected_wave_samples_per_frame(WAVE_SAMPLES_PER_FRAME) }
             let full_length = EXAMPLE_DATA.intermediate.f0_length as usize;
             let pitch = EXAMPLE_DATA.intermediate.feature_dim as usize;
             for render_start in (0..full_length).step_by(10) {
