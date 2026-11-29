@@ -2,17 +2,15 @@ use std::{
     collections::BTreeMap,
     env,
     ffi::{CString, c_char},
-    sync::{
-        Arc, LazyLock, Mutex, MutexGuard,
-        atomic::{self, AtomicUsize},
-    },
+    ops::DerefMut,
+    sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
 use libc::c_int;
 
 use tracing::warn;
 use voicevox_core::{
-    __internal::interop::{PerformInference as _, TALK_WAVE_SAMPLES_PER_FRAME, ToJsonValue as _},
+    __internal::interop::{PerformInference as _, ToJsonValue as _},
     OnExistingVoiceModelId, StyleId, VoiceModelId,
 };
 
@@ -71,7 +69,7 @@ static ONNXRUNTIME: LazyLock<&'static voicevox_core::blocking::Onnxruntime> = La
     })
 });
 
-static EXPECTED_WAVE_SAMPLES_PER_FRAME: AtomicUsize = AtomicUsize::new(TALK_WAVE_SAMPLES_PER_FRAME);
+static EXPECTED_WAVE_SAMPLES_PER_FRAME: Mutex<Option<usize>> = Mutex::new(None);
 
 struct VoiceModelSet {
     all_vvms: Vec<Arc<voicevox_core::blocking::VoiceModelFile>>,
@@ -256,12 +254,28 @@ pub extern "C" fn supported_devices() -> *const c_char {
 #[unsafe(no_mangle)]
 pub extern "C" fn set_expected_wave_samples_per_frame(expected_wave_samples_per_frame: usize) {
     init_logger_once();
-    EXPECTED_WAVE_SAMPLES_PER_FRAME
-        .store(expected_wave_samples_per_frame, atomic::Ordering::Relaxed);
+    let prev = lock_expected_wave_samples_per_frame().replace(expected_wave_samples_per_frame);
+    if prev.is_some() {
+        panic!("previous one is unconsumed");
+    }
 }
 
-fn get_expected_wave_samples_per_frame() -> usize {
-    EXPECTED_WAVE_SAMPLES_PER_FRAME.load(atomic::Ordering::Relaxed)
+// そもそもcompatible_engineはシングルスレッドで呼ばれるので本当はロックを抱え続ける必要はないが、
+// 気持ち的に抱えておく
+#[track_caller]
+fn take_expected_wave_samples_per_frame() -> (usize, impl Drop) {
+    let mut lock = lock_expected_wave_samples_per_frame();
+    let expected_wave_samples_per_frame = lock.take().expect(
+        // "this function"は`#[track_caller]`先のことを指す
+        "`set_expected_wave_samples_per_frame` must be invoked before this function",
+    );
+    (expected_wave_samples_per_frame, lock)
+}
+
+fn lock_expected_wave_samples_per_frame() -> impl DerefMut<Target = Option<usize>> + Drop {
+    EXPECTED_WAVE_SAMPLES_PER_FRAME
+        .lock()
+        .unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// # Safety
@@ -379,7 +393,7 @@ pub unsafe extern "C" fn decode_forward(
     assert_aligned(phoneme);
     assert_aligned(speaker_id);
     assert_aligned(output);
-    let expected_wave_samples_per_frame = get_expected_wave_samples_per_frame();
+    let (expected_wave_samples_per_frame, _lock) = take_expected_wave_samples_per_frame();
     let length = length as usize;
     let phoneme_size = phoneme_size as usize;
     let synthesizer = &*lock_synthesizer();
@@ -487,7 +501,7 @@ pub unsafe extern "C" fn render_audio_segment(
     assert_aligned(audio_feature);
     assert_aligned(speaker_id);
     assert_aligned(output);
-    let expected_wave_samples_per_frame = get_expected_wave_samples_per_frame();
+    let (expected_wave_samples_per_frame, _lock) = take_expected_wave_samples_per_frame();
     let length = length as usize;
     let feature_size = feature_size as usize;
     let synthesizer = &*lock_synthesizer();
@@ -813,7 +827,7 @@ pub unsafe extern "C" fn sf_decode_forward(
     assert_aligned(volume);
     assert_aligned(speaker_id);
     assert_aligned(output);
-    let expected_wave_samples_per_frame = get_expected_wave_samples_per_frame();
+    let (expected_wave_samples_per_frame, _lock) = take_expected_wave_samples_per_frame();
     let length = length as usize;
     let synthesizer = &*lock_synthesizer();
     let result = ensure_initialized!(synthesizer).sf_decode(

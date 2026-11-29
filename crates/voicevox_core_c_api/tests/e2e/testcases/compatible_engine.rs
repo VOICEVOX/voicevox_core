@@ -171,11 +171,11 @@ impl assert_cdylib::TestCase for TestCase {
                     audio_feature.as_mut_ptr(),
                 )
             });
-            // SAFETY: `set_expected_wave_samples_per_frame` requires no preconditions.
-            unsafe { lib.set_expected_wave_samples_per_frame(WAVE_SAMPLES_PER_FRAME) }
             let full_length = EXAMPLE_DATA.intermediate.f0_length as usize;
             let pitch = EXAMPLE_DATA.intermediate.feature_dim as usize;
             for render_start in (0..full_length).step_by(10) {
+                // SAFETY: `set_expected_wave_samples_per_frame` requires no preconditions.
+                unsafe { lib.set_expected_wave_samples_per_frame(WAVE_SAMPLES_PER_FRAME) }
                 // render_start .. render_end の音声を取得する
                 let render_end = min(render_start + 10, full_length);
                 let slice_start = render_start;
