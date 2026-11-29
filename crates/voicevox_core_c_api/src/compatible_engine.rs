@@ -398,9 +398,7 @@ pub unsafe extern "C" fn decode_forward(
                 panic!("expected {}, got {}", output_len, output_vec.len());
             }
             // SAFETY: The safety contract must be upheld by the caller.
-            let output_slice = unsafe {
-                std::slice::from_raw_parts_mut(output, output_len)
-            };
+            let output_slice = unsafe { std::slice::from_raw_parts_mut(output, output_len) };
             output_slice.clone_from_slice(&output_vec);
             true
         }
