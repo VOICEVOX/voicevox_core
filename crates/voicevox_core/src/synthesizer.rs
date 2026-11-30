@@ -2892,18 +2892,6 @@ pub(crate) mod blocking {
                 .block_on()
         }
 
-        pub fn predict_sing_f0_v1(
-            &self,
-            phoneme: ndarray::Array1<i64>,
-            note: ndarray::Array1<i64>,
-            style_id: StyleId,
-        ) -> crate::Result<ndarray::Array1<f32>> {
-            self.0
-                .status
-                .predict_sing_f0_v1::<SingleTasked>(phoneme, note, style_id)
-                .block_on()
-        }
-
         pub fn predict_sing_f0_v2(
             &self,
             phoneme: ndarray::Array1<i64>,
@@ -2914,19 +2902,6 @@ pub(crate) mod blocking {
             self.0
                 .status
                 .predict_sing_f0_v2::<SingleTasked>(phoneme, note, initial_noise, style_id)
-                .block_on()
-        }
-
-        pub fn predict_sing_volume_v1(
-            &self,
-            phoneme: ndarray::Array1<i64>,
-            note: ndarray::Array1<i64>,
-            f0: ndarray::Array1<f32>,
-            style_id: StyleId,
-        ) -> crate::Result<ndarray::Array1<f32>> {
-            self.0
-                .status
-                .predict_sing_volume_v1::<SingleTasked>(phoneme, note, f0, style_id)
                 .block_on()
         }
 
