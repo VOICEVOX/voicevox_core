@@ -2,7 +2,6 @@ use std::{
     collections::BTreeMap,
     env,
     ffi::{CString, c_char},
-    ops::DerefMut,
     sync::{Arc, LazyLock, Mutex, MutexGuard},
 };
 
@@ -10,8 +9,8 @@ use libc::c_int;
 
 use tracing::warn;
 use voicevox_core::{
-    __internal::interop::{PerformInference as _, ToJsonValue as _},
-    OnExistingVoiceModelId, StyleId, VoiceModelId,
+    __internal::interop::{PerformInference as _, TALK_WAVE_SAMPLES_PER_FRAME, ToJsonValue as _},
+    FRAME_RATE, OnExistingVoiceModelId, StyleId, VoiceModelId,
 };
 
 use crate::{helpers::display_error, init_logger_once};
@@ -27,6 +26,12 @@ macro_rules! ensure_initialized {
         }
     };
 }
+
+/// VOICEVOXが「ハミング」と呼んでいる、`StyleType::SingingTeacher`のみを持つスタイルに対する値。
+const HUMMING_WAVE_SAMPLES_PER_FRAME: usize = (24000. / FRAME_RATE) as _;
+
+/// `StyleType::Sing`を持つスタイルに対する値。
+const SONG_WAVE_SAMPLES_PER_FRAME: usize = (48000. / FRAME_RATE) as _;
 
 static ERROR_MESSAGE: LazyLock<Mutex<String>> = LazyLock::new(|| Mutex::new(String::new()));
 
@@ -68,8 +73,6 @@ static ONNXRUNTIME: LazyLock<&'static voicevox_core::blocking::Onnxruntime> = La
         panic!("ONNX Runtimeをロードもしくは初期化ができなかったため、クラッシュします");
     })
 });
-
-static EXPECTED_WAVE_SAMPLES_PER_FRAME: Mutex<Option<usize>> = Mutex::new(None);
 
 struct VoiceModelSet {
     all_vvms: Vec<Arc<voicevox_core::blocking::VoiceModelFile>>,
@@ -250,34 +253,6 @@ pub extern "C" fn supported_devices() -> *const c_char {
         LazyLock::new(|| CString::new(ONNXRUNTIME.supported_devices().unwrap().to_json()).unwrap());
 }
 
-// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
-#[unsafe(no_mangle)]
-pub extern "C" fn set_expected_wave_samples_per_frame(expected_wave_samples_per_frame: usize) {
-    init_logger_once();
-    let prev = lock_expected_wave_samples_per_frame().replace(expected_wave_samples_per_frame);
-    if prev.is_some() {
-        panic!("previous one is unconsumed");
-    }
-}
-
-// そもそもcompatible_engineはシングルスレッドで呼ばれるので本当はロックを抱え続ける必要はないが、
-// 気持ち的に抱えておく
-#[track_caller]
-fn take_expected_wave_samples_per_frame() -> (usize, impl Drop) {
-    let mut lock = lock_expected_wave_samples_per_frame();
-    let expected_wave_samples_per_frame = lock.take().expect(
-        // "this function"は`#[track_caller]`先のことを指す
-        "`set_expected_wave_samples_per_frame` must be invoked before this function",
-    );
-    (expected_wave_samples_per_frame, lock)
-}
-
-fn lock_expected_wave_samples_per_frame() -> impl DerefMut<Target = Option<usize>> + Drop {
-    EXPECTED_WAVE_SAMPLES_PER_FRAME
-        .lock()
-        .unwrap_or_else(|e| panic!("{e}"))
-}
-
 /// # Safety
 ///
 /// - `phoneme_list`はRustの`&[i64; length as usize]`として解釈できなければならない。
@@ -376,9 +351,7 @@ pub unsafe extern "C" fn yukarin_sa_forward(
 /// - `f0`はRustの`&[f32; length as usize]`として解釈できなければならない。
 /// - `phoneme`はRustの`&[f32; phoneme_size * length as usize]`として解釈できなければならない。
 /// - `speaker_id`はRustの`&[i64; 1]`として解釈できなければならない。
-/// - `output`はRustの`&mut [f32; length as usize * expected_wave_samples_per_frame]`として解釈できなければならない。
-///
-/// ここで`expected_wave_samples_per_frame`は[`set_expected_wave_samples_per_frame`]で最後にセットした値とする。
+/// - `output`はRustの`&mut [f32; length as usize * 256]`として解釈できなければならない。
 #[unsafe(no_mangle)] // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 pub unsafe extern "C" fn decode_forward(
     length: i64,
@@ -393,7 +366,6 @@ pub unsafe extern "C" fn decode_forward(
     assert_aligned(phoneme);
     assert_aligned(speaker_id);
     assert_aligned(output);
-    let (expected_wave_samples_per_frame, _lock) = take_expected_wave_samples_per_frame();
     let length = length as usize;
     let phoneme_size = phoneme_size as usize;
     let synthesizer = &*lock_synthesizer();
@@ -407,7 +379,7 @@ pub unsafe extern "C" fn decode_forward(
     );
     match result {
         Ok(output_vec) => {
-            let output_len = length * expected_wave_samples_per_frame;
+            let output_len = length * TALK_WAVE_SAMPLES_PER_FRAME;
             if output_vec.len() != output_len {
                 panic!("expected {}, got {}", output_len, output_vec.len());
             }
@@ -485,9 +457,7 @@ pub unsafe extern "C" fn generate_full_intermediate(
 ///
 /// - `audio_feature`はRustの`&[f32; (length * feature_size) as usize]`として解釈できなければならない。
 /// - `speaker_id`はRustの`&[i64; 1]`として解釈できなければならない。
-/// - `output`はRustの`&mut [MaybeUninit<f32>; length as usize * expected_wave_samples_per_frame]`として解釈できなければならない。
-///
-/// ここで`expected_wave_samples_per_frame`は[`set_expected_wave_samples_per_frame`]で最後にセットした値とする。
+/// - `output`はRustの`&mut [MaybeUninit<f32>; length as usize * 256]`として解釈できなければならない。
 #[unsafe(no_mangle)] // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 pub unsafe extern "C" fn render_audio_segment(
     length: i64,
@@ -501,7 +471,6 @@ pub unsafe extern "C" fn render_audio_segment(
     assert_aligned(audio_feature);
     assert_aligned(speaker_id);
     assert_aligned(output);
-    let (expected_wave_samples_per_frame, _lock) = take_expected_wave_samples_per_frame();
     let length = length as usize;
     let feature_size = feature_size as usize;
     let synthesizer = &*lock_synthesizer();
@@ -514,7 +483,7 @@ pub unsafe extern "C" fn render_audio_segment(
     );
     match result {
         Ok(output_arr) => {
-            let output_len = length * expected_wave_samples_per_frame;
+            let output_len = length * TALK_WAVE_SAMPLES_PER_FRAME;
             if output_arr.len() != output_len {
                 panic!("expected {}, got {}", output_len, output_arr.len());
             }
@@ -809,9 +778,7 @@ pub unsafe extern "C" fn predict_sing_volume_forward_v2(
 /// - `f0`はRustの`&[f32; length as usize]`として解釈できなければならない。
 /// - `volume`はRustの`&[f32; length as usize]`として解釈できなければならない。
 /// - `speaker_id`はRustの`&[i64; 1]`として解釈できなければならない。
-/// - `output`はRustの`&mut [MaybeUninit<f32>; length as usize * expected_wave_samples_per_frame]`として解釈できなければならない。
-///
-/// ここで`expected_wave_samples_per_frame`は[`set_expected_wave_samples_per_frame`]で最後にセットした値とする。
+/// - `output`はRustの`&mut [MaybeUninit<f32>; length as usize * 256]`として解釈できなければならない。
 #[unsafe(no_mangle)] // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 pub unsafe extern "C" fn sf_decode_forward(
     length: i64,
@@ -827,7 +794,6 @@ pub unsafe extern "C" fn sf_decode_forward(
     assert_aligned(volume);
     assert_aligned(speaker_id);
     assert_aligned(output);
-    let (expected_wave_samples_per_frame, _lock) = take_expected_wave_samples_per_frame();
     let length = length as usize;
     let synthesizer = &*lock_synthesizer();
     let result = ensure_initialized!(synthesizer).sf_decode(
@@ -839,7 +805,7 @@ pub unsafe extern "C" fn sf_decode_forward(
     );
     match result {
         Ok(output_arr) => {
-            let output_len = length * expected_wave_samples_per_frame;
+            let output_len = length * HUMMING_WAVE_SAMPLES_PER_FRAME;
             if output_arr.len() != output_len {
                 panic!("expected {}, got {}", output_len, output_arr.len());
             }
@@ -849,6 +815,60 @@ pub unsafe extern "C" fn sf_decode_forward(
                 output_arr
                     .as_ptr()
                     .copy_to_nonoverlapping(output, output_len);
+            }
+            true
+        }
+        Err(err) => {
+            set_message(&format!("{err}"));
+            false
+        }
+    }
+}
+
+/// # Safety
+///
+/// - `phoneme`はRustの`&[i64; length as usize]`として解釈できなければならない。
+/// - `f0`はRustの`&[f32; length as usize]`として解釈できなければならない。
+/// - `volume`はRustの`&[f32; length as usize]`として解釈できなければならない。
+/// - `speaker_id`はRustの`&[i64; 1]`として解釈できなければならない。
+/// - `output`はRustの`&mut [MaybeUninit<f32>; length as usize * 512]`として解釈できなければならない。
+#[unsafe(no_mangle)] // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+pub unsafe extern "C" fn sf_decode_forward_v2(
+    length: i64,
+    phoneme: *mut i64,
+    f0: *mut f32,
+    volume: *mut f32,
+    // もう一つパラメータが追加される予定
+    speaker_id: *mut i64,
+    output: *mut f32,
+) -> bool {
+    init_logger_once();
+    assert_aligned(phoneme);
+    assert_aligned(f0);
+    assert_aligned(volume);
+    assert_aligned(speaker_id);
+    assert_aligned(output);
+    let length = length as usize;
+    let synthesizer = &*lock_synthesizer();
+    let result = ensure_initialized!(synthesizer).sf_decode(
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { ndarray::ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
+        unsafe { ndarray::ArrayView::from_shape_ptr([length], f0) }.to_owned(),
+        unsafe { ndarray::ArrayView::from_shape_ptr([length], volume) }.to_owned(),
+        StyleId::new(unsafe { *speaker_id as u32 }),
+    );
+    match result {
+        Ok(output_arr) => {
+            let output_len = length * SONG_WAVE_SAMPLES_PER_FRAME;
+            if output_arr.len() != output_len {
+                panic!("expected {}, got {}", output_len, output_arr.len());
+            }
+            let output_arr = output_arr.as_standard_layout();
+            // SAFETY: The safety contract must be upheld by the caller.
+            unsafe {
+                output_arr
+                    .as_ptr()
+                    .copy_to_nonoverlapping(output, output_arr.len());
             }
             true
         }

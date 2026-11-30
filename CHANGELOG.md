@@ -19,8 +19,6 @@
 ### `vvm_format_version=3`
 
 - 新形式（`vvm_format_version=3`）のVVMが読み込めるようになります ([#1499])。
-
-[#1499]: https://github.com/VOICEVOX/voicevox_core/pull/1499
 -->
 
 ### Added
@@ -30,8 +28,9 @@
 ### Changed
 
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
-- \[Rust\] 依存ライブラリが変化します ([#1489])。
+- \[Rust\] 依存ライブラリが変化します ([#1489], [#1499])。
     - \[削除\] `derive-getters@0.2`
+    - \[追加\] `num-integer@0.1`: `^0.1.45`
 - \[C,Python,Java,ダウンローダー\] \[macOS,iOS\] リリースされるバイナリがすべて、`macos-15`および`macos-15-intel`のデフォルトのXcodeでビルドされるようになります。動作対象環境は変わらないはずです ([#1491])。
 
 ## [0.17.1] - 2026-10-23 (+09:00)
@@ -1630,6 +1629,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1480]: https://github.com/VOICEVOX/voicevox_core/pull/1480
 [#1489]: https://github.com/VOICEVOX/voicevox_core/pull/1489
 [#1491]: https://github.com/VOICEVOX/voicevox_core/pull/1491
+[#1499]: https://github.com/VOICEVOX/voicevox_core/pull/1499
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 
