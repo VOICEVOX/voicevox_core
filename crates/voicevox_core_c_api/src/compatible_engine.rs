@@ -27,7 +27,7 @@ macro_rules! ensure_initialized {
     };
 }
 
-/// VOICEVOXが「ハミング」と呼んでいる、`StyleType::SingingTeacher`のみを持つスタイルに対する値。
+/// VOICEVOXが「ハミング」と呼んでいる、`StyleType::FrameDecode`のみを持つスタイルに対する値。
 const HUMMING_WAVE_SAMPLES_PER_FRAME: usize = (24000. / FRAME_RATE) as _;
 
 /// `StyleType::Sing`を持つスタイルに対する値。

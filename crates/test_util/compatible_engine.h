@@ -1,4 +1,3 @@
-#include <stddef.h>
 #include <stdint.h>
 
 bool initialize(bool use_gpu, int cpu_num_threads, bool load_all_models);

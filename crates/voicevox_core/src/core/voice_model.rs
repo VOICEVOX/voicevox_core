@@ -570,7 +570,7 @@ impl InferenceDomainMap<ManifestDomains> {
 
     /// メタ情報にタイプが`style_type`のスタイルが含まれることを許容するかどうか。
     ///
-    /// 例えば`self.singing_teacher`が`None`のとき、`StyleType::Sing`に対して`false`を返す。
+    /// 例えば`self.singing_teacher_v{1,2}`が`None`のとき、`StyleType::Sing`に対して`false`を返す。
     fn accepts(&self, style_type: StyleType) -> bool {
         let Self {
             talk,
