@@ -205,8 +205,14 @@ fn setup(
         provider_name_and_devices.push((cuda_ep.name(), ort::memory::AllocationDevice::CUDA));
     }
     let env_ptr = env.ptr().cast_mut();
-    // NOTE: `CreateAndRegisterAllocatorV2`で`CUDAExecutionProvider`指定時に`arena_cfg`がnullだとsegfaultするためデフォルト値で作成する
-    let arena_cfg = ArenaCfg::new()?;
+    let initial_chunk_size_bytes: usize = 128 * 1024 * 1024; // 128MB
+    let arena_cfg = ArenaCfgBuilder::new()
+        .with_config_enry("initial_chunk_size_bytes", initial_chunk_size_bytes)?
+        .with_config_enry(
+            "initial_growth_chunk_size_bytes",
+            initial_chunk_size_bytes * 8, // 1GB
+        )?
+        .commit()?;
     for (provider, device) in provider_name_and_devices {
         let provider_type = std::ffi::CString::new(provider)?;
         // NOTE: GPU番号を0で決め打ちしているため https://github.com/VOICEVOX/voicevox_core/issues/1196 の実装を阻害する
@@ -246,19 +252,22 @@ fn setup(
 
 struct ArenaCfg(pub *mut ort::sys::OrtArenaCfg);
 impl ArenaCfg {
-    // TODO: 必要に応じて設定を追加できるようにする
-    pub fn new() -> anyhow::Result<Self> {
+    pub fn new(
+        config: &std::collections::HashMap<std::ffi::CString, usize>,
+    ) -> anyhow::Result<Self> {
+        let arena_config_keys: Vec<_> = config.keys().map(|k| k.as_ptr()).collect();
+        let arena_config_values: Vec<_> = config.values().copied().collect();
         let mut ptr = std::ptr::dangling_mut();
         // SAFETY:
-        // - `arena_config_keys` is null, which is valid.
-        // - `arena_config_values` is null, which is valid.
-        // - `num_keys` is 0, which is valid.
+        // - `arena_config_keys` is c_string pointer array.
+        // - `arena_config_values` is usize pointer array.
+        // - `num_keys` is `arena_config_keys` length.
         // - `out` is valid for writes.
         unsafe {
             ort::Error::result_from_status((ort::api().CreateArenaCfgV2)(
-                std::ptr::null(),
-                std::ptr::null(),
-                0,
+                arena_config_keys.as_ptr(),
+                arena_config_values.as_ptr(),
+                config.len(),
                 &mut ptr,
             ))?;
         }
@@ -269,6 +278,19 @@ impl Drop for ArenaCfg {
     fn drop(&mut self) {
         // SAFETY: `arena_cfg` is valid OrtArenaCfg pointer. do not use it after this call.
         unsafe { (ort::api().ReleaseArenaCfg)(self.0) }
+    }
+}
+struct ArenaCfgBuilder(std::collections::HashMap<std::ffi::CString, usize>);
+impl ArenaCfgBuilder {
+    fn new() -> Self {
+        Self(std::collections::HashMap::new())
+    }
+    fn with_config_enry(mut self, key: &str, value: usize) -> anyhow::Result<Self> {
+        self.0.insert(std::ffi::CString::new(key)?, value);
+        Ok(self)
+    }
+    fn commit(self) -> anyhow::Result<ArenaCfg> {
+        ArenaCfg::new(&self.0)
     }
 }
 
