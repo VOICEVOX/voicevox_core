@@ -4,8 +4,6 @@ pub(crate) mod singing_teacher_v2;
 pub(crate) mod streaming_talk;
 pub(crate) mod talk;
 
-use std::fmt::Debug;
-
 use educe::Educe;
 use serde::{Deserialize, Deserializer};
 
@@ -21,16 +19,7 @@ pub(crate) use self::{
 };
 
 #[derive(Educe)]
-// TODO: `bounds`に`V: ?Sized`も入れようとすると、よくわからない理由で弾かれる。最新版のeduce
-// でもそうなのか？また最新版でも駄目だとしたら、弾いている理由は何なのか？
-#[educe(
-    Clone(
-        bound = "V: InferenceDomainMapValues, V::Talk: Clone, V::StreamingTalk: Clone, V::SingingTeacherV1: Clone, V::SingingTeacherV2: Clone, V::FrameDecode: Clone"
-    ),
-    Debug(
-        bound = "V: InferenceDomainMapValues, V::Talk: Debug, V::StreamingTalk: Debug, V::SingingTeacherV1: Debug, V::SingingTeacherV2: Debug, V::FrameDecode: Debug"
-    )
-)]
+#[educe(Clone, Debug)]
 pub(crate) struct InferenceDomainMap<V: InferenceDomainMapValues + ?Sized> {
     pub(crate) talk: V::Talk,
     pub(crate) streaming_talk: V::StreamingTalk,
