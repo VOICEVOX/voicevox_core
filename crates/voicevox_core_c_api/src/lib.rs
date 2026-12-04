@@ -362,7 +362,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_init_once(
 ///
 /// \orig-impl{OpenJtalkRc}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct OpenJtalkRc {
     _padding: MaybeUninit<[u8; 1]>,
 }
@@ -1101,7 +1101,7 @@ pub unsafe extern "C" fn voicevox_wav_from_s16le(
 ///
 /// \orig-impl{VoicevoxVoiceModelFile}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct VoicevoxVoiceModelFile {
     _padding: MaybeUninit<[u8; 1]>,
 }
@@ -1221,7 +1221,7 @@ pub extern "C" fn voicevox_voice_model_file_delete(model: *mut VoicevoxVoiceMode
 ///
 /// \orig-impl{VoicevoxSynthesizer}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct VoicevoxSynthesizer {
     _padding: MaybeUninit<[u8; 1]>,
 }
@@ -1944,7 +1944,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_audio_feature(
 ///
 /// \orig-impl{VoicevoxAudioFeature}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct VoicevoxAudioFeature {
     _padding: MaybeUninit<[u8; 1]>,
 }
@@ -2769,7 +2769,7 @@ pub extern "C" fn voicevox_error_result_to_message(
 ///
 /// \orig-impl{VoicevoxUserDict}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct VoicevoxUserDict {
     _padding: MaybeUninit<[u8; 1]>,
 }
