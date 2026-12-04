@@ -1,4 +1,7 @@
-use std::io::{Cursor, Write as _};
+use std::{
+    io::{Cursor, Write as _},
+    num::NonZero,
+};
 
 use typed_floats::PositiveFinite;
 
@@ -8,7 +11,14 @@ use super::talk::ValidatedAudioQuery;
 
 pub(crate) const WAV_PREFIX_LEN: usize = 44;
 
-pub(crate) fn to_s16le_pcm(wave: &[f32], options: PcmOptions) -> Vec<u8> {
+pub(crate) fn to_s16le_pcm(
+    wave: &[f32],
+    base_sampling_rate: NonZero<u32>,
+    options: PcmOptions,
+) -> Vec<u8> {
+    if base_sampling_rate != DEFAULT_SAMPLING_RATE {
+        unimplemented!("must be 24kHz for now");
+    }
     let PcmOptions {
         volume_scale,
         output_sampling_rate,
@@ -16,7 +26,7 @@ pub(crate) fn to_s16le_pcm(wave: &[f32], options: PcmOptions) -> Vec<u8> {
     } = options;
     let num_channels: u16 = if output_stereo { 2 } else { 1 };
     let repeat_count: u32 =
-        (output_sampling_rate.get().get() / DEFAULT_SAMPLING_RATE) * num_channels as u32;
+        (output_sampling_rate.get().get() / base_sampling_rate) * num_channels as u32;
     let bytes_size = wave.len() as u32 * repeat_count * 2;
     let buf: Vec<u8> = Vec::with_capacity(bytes_size as usize);
     let mut cur = Cursor::new(buf);
