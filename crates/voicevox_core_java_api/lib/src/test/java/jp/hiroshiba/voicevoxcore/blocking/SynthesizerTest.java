@@ -409,7 +409,8 @@ class SynthesizerTest extends TestUtils {
   }
 
   @Test
-  void checkStreamingSynthesisModelUnloaded() throws RunModelException, InvalidModelDataException {
+  void checkStreamingSynthesisContinuesAfterUnload()
+      throws RunModelException, InvalidModelDataException {
     Synthesizer synthesizer = Synthesizer.builder(loadOnnxruntime(), loadOpenJtalk()).build();
     try (VoiceModelFile model = openModel()) {
       synthesizer.loadVoiceModel(model).perform();
@@ -419,7 +420,7 @@ class SynthesizerTest extends TestUtils {
           synthesizer.streamingSynthesis(query, STREAMING_STYLE_ID).perform()) {
         assertEquals(44, stream.next().length);
         synthesizer.unloadVoiceModel(model.id);
-        assertThrowsExactly(StyleNotFoundException.class, stream::next);
+        assertTrue(drain(stream).length > 0);
       }
     }
   }

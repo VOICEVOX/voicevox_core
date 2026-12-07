@@ -207,9 +207,6 @@ class SynthesisStream(AsyncIterator[bytes]):
         ------
         StopAsyncIteration
             要素が無い場合。
-        StyleNotFoundError
-            利用中の音声モデルが :attr:`アンロード <Synthesizer.unload_voice_model>`
-            されていた場合。
         RunModelError
             推論に失敗した、または推論結果が異常だった場合。
         """

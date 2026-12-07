@@ -3,7 +3,7 @@
 //! VVM ファイルの定義と形式は[ドキュメント](../../../docs/guide/dev/vvm.md)を参照。
 
 pub(super) mod compat;
-pub(super) mod manifest;
+pub(crate) mod manifest;
 
 use std::{
     collections::HashMap,

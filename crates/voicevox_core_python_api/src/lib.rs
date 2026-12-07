@@ -1,6 +1,5 @@
 use std::{
     cmp,
-    convert::Infallible,
     marker::PhantomData,
     mem,
     ops::{Deref, DerefMut},
@@ -15,7 +14,7 @@ use easy_ext::ext;
 use log::{debug, warn};
 use macros::pyproject_project_version;
 use pyo3::{
-    Bound, Py, PyAny, PyClass, PyResult, PyTypeInfo, Python, create_exception,
+    Bound, Py, PyAny, PyResult, PyTypeInfo, Python, create_exception,
     exceptions::{PyException, PyKeyError, PyTypeError, PyValueError},
     pyclass, pyfunction, pymethods, pymodule,
     types::{
@@ -281,36 +280,6 @@ impl VoiceModelFilePyFields {
     }
 }
 
-struct ReadLockThread {
-    _guard: std::sync::mpsc::SyncSender<Infallible>,
-}
-
-impl ReadLockThread {
-    fn new<T: HasClosable>(ob: Py<T>) -> Self {
-        let (tx, rx) = std::sync::mpsc::sync_channel(1);
-
-        ::blocking::unblock(move || {
-            // ロックできないならできないでよい
-            if let Ok(lock) = T::get(&ob).closable().try_acquire_read_lock()
-                && matches!(*lock, MaybeClosed::Open(_))
-            {
-                let _ = rx.recv();
-            }
-        })
-        .detach();
-
-        Self { _guard: tx }
-    }
-}
-
-trait HasClosable: PyClass + Sync {
-    type Item;
-    type Async: Async;
-
-    fn get(ob: &Py<Self>) -> &Self;
-    fn closable(&self) -> &Closable<Self::Item, Self, Self::Async>;
-}
-
 #[pyclass(frozen)]
 struct _ReservedFields;
 
@@ -532,7 +501,6 @@ mod blocking {
     use std::{ffi::OsString, path::PathBuf, sync::Arc};
 
     use camino::Utf8PathBuf;
-    use ouroboros::self_referencing;
     use pyo3::{
         Bound, IntoPyObject as _, Py, PyAny, PyRef, PyResult, PyTypeInfo as _, Python,
         exceptions::PyTypeError,
@@ -549,7 +517,7 @@ mod blocking {
     };
 
     use crate::{
-        AudioFeature, Closable, HasClosable, ReadLockThread, SingleTasked, VoiceModelFilePyFields,
+        AudioFeature, Closable, SingleTasked, VoiceModelFilePyFields,
         convert::{ToAudioFeatureSlice, ToDataclass, VoicevoxCoreResultExt as _},
     };
 
@@ -803,21 +771,11 @@ mod blocking {
     pub(crate) struct SynthesisStream(SynthesisStreamInner);
 
     enum SynthesisStreamInner {
-        Some {
-            body: SynthesisStreamBody,
-            _synthesizer_read_lock: Option<ReadLockThread>,
-        },
+        Some(
+            /// Invariant: Should not be empty.
+            voicevox_core::blocking::SynthesisStream<'static>,
+        ),
         Empty,
-    }
-
-    #[self_referencing]
-    struct SynthesisStreamBody {
-        synthesizer: Arc<voicevox_core::blocking::Synthesizer<OwnedOpenJtalk>>,
-
-        /// Invariant: Should not be empty.
-        #[borrows(synthesizer)]
-        #[covariant]
-        stream: voicevox_core::blocking::SynthesisStream<'this>,
     }
 
     #[pymethods]
@@ -838,8 +796,7 @@ mod blocking {
 
         fn __repr__(&self, py: Python<'_>) -> String {
             match &self.0 {
-                SynthesisStreamInner::Some { body, .. } => {
-                    let rust_api = body.borrow_stream();
+                SynthesisStreamInner::Some(rust_api) => {
                     let rust_api = PyString::new(py, &format!("{rust_api:?}"));
                     format!(
                         "<voicevox_core.blocking.{NAME} rust_api=<{rust_api:?}>>",
@@ -856,12 +813,10 @@ mod blocking {
         }
 
         fn __length_hint__(&self) -> usize {
-            let body = match &self.0 {
-                SynthesisStreamInner::Some { body, .. } => body,
-                SynthesisStreamInner::Empty => return 0,
-            };
-            let rust_api = body.borrow_stream();
-            rust_api.size_hint().0
+            match &self.0 {
+                SynthesisStreamInner::Some(rust_api) => rust_api.size_hint().0,
+                SynthesisStreamInner::Empty => 0,
+            }
         }
 
         fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -869,15 +824,14 @@ mod blocking {
         }
 
         fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<Vec<u8>>> {
-            let body = match &mut self.0 {
-                SynthesisStreamInner::Some { body, .. } => body,
-                SynthesisStreamInner::Empty => return Ok(None),
+            let SynthesisStreamInner::Some(rust_api) = &mut self.0 else {
+                return Ok(None);
             };
-            let pcm = body
-                .with_stream_mut(|rust_api| rust_api.next())
-                .expect("`stream` should be non empty while `SynthesisStreamInner::Some` is held")
+            let pcm = rust_api
+                .next()
+                .expect("`self.0` should be non empty while it is `SynthesisStreamInner::Some`")
                 .into_py_result(py);
-            if body.borrow_stream().is_empty() {
+            if rust_api.is_empty() {
                 self.0 = SynthesisStreamInner::Empty;
             }
             pcm.map(Some)
@@ -1197,7 +1151,7 @@ mod blocking {
                 voicevox_core::__internal::interop::DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK,
         ))]
         fn streaming_synthesis(
-            slf: Py<Self>,
+            &self,
             #[pyo3(from_py_with = crate::convert::from_audio_query)] audio_query: AudioQuery,
             style_id: u32,
             start_offset: f64,
@@ -1211,23 +1165,20 @@ mod blocking {
                 segment_length,
                 &audio_query,
             )?;
-            let synthesizer = slf.get().synthesizer.read()?.clone();
-            let body = SynthesisStreamBody::try_new(synthesizer, |synthesizer| {
-                synthesizer
-                    .streaming_synthesis(&audio_query, StyleId::new(style_id))
-                    .enable_interrogative_upspeak(enable_interrogative_upspeak)
-                    .start_offset(start_offset)
-                    .segment_length(segment_length)
-                    .perform()
-            })
-            .into_py_result(py)?;
-            Ok(SynthesisStream(if body.borrow_stream().is_empty() {
+            let stream = self
+                .synthesizer
+                .read()?
+                .streaming_synthesis(&audio_query, StyleId::new(style_id))
+                .enable_interrogative_upspeak(enable_interrogative_upspeak)
+                .start_offset(start_offset)
+                .segment_length(segment_length)
+                .perform()
+                .into_py_result(py)?
+                .into_static();
+            Ok(SynthesisStream(if stream.is_empty() {
                 SynthesisStreamInner::Empty
             } else {
-                SynthesisStreamInner::Some {
-                    body,
-                    _synthesizer_read_lock: Some(ReadLockThread::new(slf)),
-                }
+                SynthesisStreamInner::Some(stream)
             }))
         }
 
@@ -1347,19 +1298,6 @@ mod blocking {
         }
     }
 
-    impl HasClosable for Synthesizer {
-        type Item = Arc<voicevox_core::blocking::Synthesizer<OwnedOpenJtalk>>;
-        type Async = SingleTasked;
-
-        fn get(ob: &Py<Self>) -> &Self {
-            ob.get()
-        }
-
-        fn closable(&self) -> &Closable<Self::Item, Self, Self::Async> {
-            &self.synthesizer
-        }
-    }
-
     #[pyclass(frozen)]
     #[derive(Default, Debug, Clone)]
     pub(crate) struct UserDict {
@@ -1433,7 +1371,6 @@ mod asyncio {
 
     use camino::Utf8PathBuf;
     use futures_lite::{Stream, StreamExt as _};
-    use ouroboros::self_referencing;
     use pyo3::{
         Bound, IntoPyObject as _, Py, PyAny, PyErr, PyRef, PyResult, PyTypeInfo as _, Python,
         exceptions::{PyStopAsyncIteration, PyTypeError},
@@ -1452,7 +1389,7 @@ mod asyncio {
     };
 
     use crate::{
-        AudioFeature, Closable, HasClosable, ReadLockThread, Tokio, VoiceModelFilePyFields,
+        AudioFeature, Closable, Tokio, VoiceModelFilePyFields,
         convert::{ToAudioFeatureSlice, ToDataclass, VoicevoxCoreResultExt as _},
     };
 
@@ -1709,21 +1646,11 @@ mod asyncio {
     pub(crate) struct SynthesisStream(SynthesisStreamInner);
 
     enum SynthesisStreamInner {
-        Some {
-            body: SynthesisStreamBody,
-            _synthesizer_read_lock: Option<ReadLockThread>,
-        },
+        Some(
+            /// Invariant: Should not be empty.
+            voicevox_core::nonblocking::SynthesisStream<'static>,
+        ),
         Empty,
-    }
-
-    #[self_referencing]
-    struct SynthesisStreamBody {
-        synthesizer: Arc<voicevox_core::nonblocking::Synthesizer<OwnedOpenJtalk>>,
-
-        /// Invariant: Should not be empty.
-        #[borrows(synthesizer)]
-        #[covariant]
-        stream: voicevox_core::nonblocking::SynthesisStream<'this>,
     }
 
     #[pymethods]
@@ -1744,8 +1671,7 @@ mod asyncio {
 
         fn __repr__(&self, py: Python<'_>) -> String {
             match &self.0 {
-                SynthesisStreamInner::Some { body, .. } => {
-                    let rust_api = body.borrow_stream();
+                SynthesisStreamInner::Some(rust_api) => {
                     let rust_api = PyString::new(py, &format!("{rust_api:?}"));
                     format!(
                         "<voicevox_core.asyncio.{NAME} rust_api=<{rust_api:?}>>",
@@ -1762,12 +1688,10 @@ mod asyncio {
         }
 
         fn __length_hint__(&self) -> usize {
-            let body = match &self.0 {
-                SynthesisStreamInner::Some { body, .. } => body,
-                SynthesisStreamInner::Empty => return 0,
-            };
-            let rust_api = body.borrow_stream();
-            rust_api.size_hint().0
+            match &self.0 {
+                SynthesisStreamInner::Some(rust_api) => rust_api.size_hint().0,
+                SynthesisStreamInner::Empty => 0,
+            }
         }
 
         fn __aiter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
@@ -1781,17 +1705,15 @@ mod asyncio {
             slf.call_method0("_anext")
         }
         async fn _anext(&mut self) -> PyResult<Vec<u8>> {
-            let body = match &mut self.0 {
-                SynthesisStreamInner::Some { body, .. } => body,
-                SynthesisStreamInner::Empty => return Err(PyStopAsyncIteration::new_err(())),
+            let SynthesisStreamInner::Some(rust_api) = &mut self.0 else {
+                return Err(PyStopAsyncIteration::new_err(()));
             };
-            let pcm = futures_lite::future::poll_fn(|cx| {
-                body.with_stream_mut(|rust_api| rust_api.poll_next(cx))
-            })
-            .await
-            .expect("`stream` should be non empty while `SynthesisStreamInner::Some` is held");
+            let pcm = rust_api
+                .next()
+                .await
+                .expect("`self.0` should be non empty while it is `Some`");
             let pcm = Python::attach(|py| pcm.into_py_result(py));
-            if body.borrow_stream().is_empty() {
+            if rust_api.is_empty() {
                 self.0 = SynthesisStreamInner::Empty;
             }
             pcm
@@ -2110,7 +2032,7 @@ mod asyncio {
                 voicevox_core::__internal::interop::DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK,
         ))]
         async fn streaming_synthesis(
-            slf: Py<Self>,
+            &self,
             #[pyo3(from_py_with = crate::convert::from_audio_query)] audio_query: AudioQuery,
             style_id: u32,
             start_offset: f64,
@@ -2123,27 +2045,21 @@ mod asyncio {
                 segment_length,
                 &audio_query,
             )?;
-            let synthesizer = slf.get().synthesizer.read()?.clone();
-            let body = SynthesisStreamBody::try_new_async_send(synthesizer, |synthesizer| {
-                Box::pin(async move {
-                    synthesizer
-                        .streaming_synthesis(&audio_query, StyleId::new(style_id))
-                        .enable_interrogative_upspeak(enable_interrogative_upspeak)
-                        .start_offset(start_offset)
-                        .segment_length(segment_length)
-                        .perform()
-                        .await
-                })
-            })
-            .await;
-            let body = Python::attach(|py| body.into_py_result(py))?;
-            Ok(SynthesisStream(if body.borrow_stream().is_empty() {
+            let stream = self
+                .synthesizer
+                .read()?
+                .streaming_synthesis(&audio_query, StyleId::new(style_id))
+                .enable_interrogative_upspeak(enable_interrogative_upspeak)
+                .start_offset(start_offset)
+                .segment_length(segment_length)
+                .perform()
+                .await
+                .map(voicevox_core::nonblocking::SynthesisStream::into_static);
+            let stream = Python::attach(|py| stream.into_py_result(py))?;
+            Ok(SynthesisStream(if stream.is_empty() {
                 SynthesisStreamInner::Empty
             } else {
-                SynthesisStreamInner::Some {
-                    body,
-                    _synthesizer_read_lock: Some(ReadLockThread::new(slf)),
-                }
+                SynthesisStreamInner::Some(stream)
             }))
         }
 
@@ -2284,19 +2200,6 @@ mod asyncio {
                 blocking::unblock(|| drop(this)).await;
             }
             Ok(())
-        }
-    }
-
-    impl HasClosable for Synthesizer {
-        type Item = Arc<voicevox_core::nonblocking::Synthesizer<OwnedOpenJtalk>>;
-        type Async = Tokio;
-
-        fn get(ob: &Py<Self>) -> &Self {
-            ob.get()
-        }
-
-        fn closable(&self) -> &Closable<Self::Item, Self, Self::Async> {
-            &self.synthesizer
         }
     }
 

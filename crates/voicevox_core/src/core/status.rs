@@ -1,6 +1,6 @@
 use std::{
-    any,
     fmt::{self, Debug},
+    marker::PhantomData,
 };
 
 use duplicate::{duplicate, duplicate_item};
@@ -22,7 +22,7 @@ use super::{
             FrameDecodeDomain, InferenceDomainMap, SingingTeacherDomain, StreamingTalkDomain,
             TalkDomain, inference_domain_map_values,
         },
-        session_set::{InferenceSessionCell, InferenceSessionSet},
+        session_set::InferenceSessionSet,
     },
     metas::{self, CharacterMeta, StyleId, StyleMeta, VoiceModelMeta},
     voice_model::{
@@ -109,22 +109,15 @@ impl<R: InferenceRuntime> Status<R> {
         self.loaded_models.lock().unwrap().metas()
     }
 
-    /// あるスタイルに対応する`VoiceModelId`と`InnerVoiceId`の組を返す。
+    /// 与えられた`style_id`と`Ds`に対応する`InferenceSessionSet`と`InnerVoiceId`の組を探し、それに与えられた`A`をくっつけたものを返す。
     ///
     /// `StyleId` → `InnerVoiceId`のマッピングが存在しない場合は、`InnerVoiceId`としては
     /// `style_id`と同じ値を返す。
-    pub(crate) fn ids_for<D: InferenceDomainExt>(
+    pub(crate) fn inferer<A, Ds: InferenceDomainCandidates>(
         &self,
         style_id: StyleId,
-    ) -> Result<(VoiceModelId, InnerVoiceId)> {
-        self.loaded_models.lock().unwrap().ids_for::<D>(style_id)
-    }
-
-    pub(crate) fn contains_domain<D: InferenceDomainExt>(&self, style_id: StyleId) -> bool {
-        self.loaded_models
-            .lock()
-            .unwrap_or_else(|e| panic!("{e}"))
-            .contains_domain::<D>(style_id)
+    ) -> Result<Ds::Output<A, R>> {
+        Ds::inferer::<A, R>(&self.loaded_models.lock().unwrap(), style_id)
     }
 
     pub(crate) fn is_loaded_model(&self, voice_model_id: VoiceModelId) -> bool {
@@ -139,30 +132,6 @@ impl<R: InferenceRuntime> Status<R> {
     pub(crate) fn is_loaded_model_by_style_id(&self, style_id: StyleId) -> bool {
         self.loaded_models.lock().unwrap().contains_style(style_id)
     }
-
-    /// 推論を実行する。
-    ///
-    /// # Performance
-    ///
-    /// CPU/GPU-boundな操作であるため、非同期ランタイム上では直接実行されるべきではない。
-    ///
-    /// # Panics
-    ///
-    /// `self`が`model_id`を含んでいないとき、パニックする。
-    pub(crate) async fn run_session<A, I>(
-        &self,
-        model_id: VoiceModelId,
-        input: I,
-        cancellable: A::Cancellable,
-    ) -> Result<<I::Signature as InferenceSignature>::Output>
-    where
-        A: infer::AsyncExt,
-        I: InferenceInputSignature,
-        <I::Signature as InferenceSignature>::Domain: InferenceDomainExt,
-    {
-        let sess = self.loaded_models.lock().unwrap().get(model_id);
-        sess.run::<A>(input, cancellable).await
-    }
 }
 
 /// 読み込んだモデルの`Session`とそのメタ情報を保有し、追加/削除/取得の操作を提供する。
@@ -170,7 +139,7 @@ impl<R: InferenceRuntime> Status<R> {
 /// この構造体のメソッドは、すべて一瞬で完了すべきである。
 #[derive(Educe)]
 #[educe(Default(bound = "R: InferenceRuntime"))]
-struct LoadedModels<R: InferenceRuntime>(IndexMap<VoiceModelId, LoadedModel<R>>);
+pub(crate) struct LoadedModels<R: InferenceRuntime>(IndexMap<VoiceModelId, LoadedModel<R>>);
 
 impl<R: InferenceRuntime> Debug for LoadedModels<R> {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -190,95 +159,30 @@ impl<R: InferenceRuntime> LoadedModels<R> {
         metas::merge(self.0.values().flat_map(|LoadedModel { metas, .. }| metas))
     }
 
-    fn ids_for<D: InferenceDomainExt>(
-        &self,
-        style_id: StyleId,
-    ) -> Result<(VoiceModelId, InnerVoiceId)> {
-        let (
-            model_id,
-            LoadedModel {
-                session_sets_with_inner_ids,
-                ..
+    fn inferer<A, D: InferenceDomainExt>(&self, style_id: StyleId) -> Option<Inferer<A, R, D>> {
+        self.0.values().find_map(
+            |LoadedModel {
+                 metas,
+                 session_sets_with_inner_ids,
+             }| {
+                let (inner_voice_ids, session_set) = session_sets_with_inner_ids.get::<D>()?;
+                metas
+                    .iter()
+                    .flat_map(|CharacterMeta { styles, .. }| styles)
+                    .any(|style| style.id == style_id && D::style_types().contains(&style.r#type))
+                    .then(|| {
+                        let inner_voice_id = inner_voice_ids
+                            .get(&style_id)
+                            .copied()
+                            .unwrap_or_else(|| InnerVoiceId::new(style_id.0));
+                        Inferer {
+                            session_set: session_set.clone(),
+                            inner_voice_id,
+                            _marker: PhantomData,
+                        }
+                    })
             },
-        ) = self
-            .0
-            .iter()
-            .filter(
-                |(
-                    _,
-                    LoadedModel {
-                        session_sets_with_inner_ids,
-                        ..
-                    },
-                )| D::visit(session_sets_with_inner_ids).is_some(),
-            )
-            .find(|(_, LoadedModel { metas, .. })| {
-                metas
-                    .iter()
-                    .flat_map(|CharacterMeta { styles, .. }| styles)
-                    .any(|style| style.id == style_id && D::style_types().contains(&style.r#type))
-            })
-            .ok_or(ErrorRepr::StyleNotFound {
-                style_id,
-                style_types: D::style_types(),
-            })?;
-
-        let inner_voice_id = session_sets_with_inner_ids
-            .get::<D>()
-            .as_ref()
-            .and_then(|(inner_voice_ids, _)| inner_voice_ids.get(&style_id).copied())
-            .unwrap_or_else(|| InnerVoiceId::new(style_id.0));
-
-        Ok((*model_id, inner_voice_id))
-    }
-
-    /// # Panics
-    ///
-    /// 次の場合にパニックする。
-    ///
-    /// - `self`が`model_id`を含んでいないとき
-    /// - 対応する`InferenceDomain`が欠けているとき
-    fn get<I>(&self, model_id: VoiceModelId) -> InferenceSessionCell<R, I>
-    where
-        I: InferenceInputSignature,
-        <I::Signature as InferenceSignature>::Domain: InferenceDomainExt,
-    {
-        let (_, session_set) = self.0[&model_id]
-            .session_sets_with_inner_ids
-            .get::<<I::Signature as InferenceSignature>::Domain>()
-            .as_ref()
-            .unwrap_or_else(|| {
-                let type_name = any::type_name::<<I::Signature as InferenceSignature>::Domain>()
-                    .split("::")
-                    .last()
-                    .unwrap();
-                panic!(
-                    "missing session set for `{type_name}` (should be checked in \
-                     `VoiceModelHeader::new` and `ids_for`)",
-                );
-            });
-        session_set.get()
-    }
-
-    fn contains_domain<D: InferenceDomainExt>(&self, style_id: StyleId) -> bool {
-        self.0
-            .iter()
-            .find(|(_, LoadedModel { metas, .. })| {
-                metas
-                    .iter()
-                    .flat_map(|CharacterMeta { styles, .. }| styles)
-                    .any(|style| style.id == style_id && D::style_types().contains(&style.r#type))
-            })
-            .and_then(
-                |(
-                    _,
-                    LoadedModel {
-                        session_sets_with_inner_ids,
-                        ..
-                    },
-                )| session_sets_with_inner_ids.get::<D>(),
-            )
-            .is_some()
+        )
     }
 
     fn contains_voice_model(&self, model_id: VoiceModelId) -> bool {
@@ -413,6 +317,85 @@ impl InferenceDomainExt for T {
         map: &InferenceDomainMap<SessionSetsWithInnerVoiceIdsByDomain<R>>,
     ) -> Option<&(StyleIdToInnerVoiceId, InferenceSessionSet<R, Self>)> {
         map.field.as_ref()
+    }
+}
+
+/// [`Status::inferer`]で探す`InferenceDomain`の候補。
+pub(crate) trait InferenceDomainCandidates {
+    type Output<A, R: InferenceRuntime>;
+
+    fn inferer<A, R: InferenceRuntime>(
+        loaded_models: &LoadedModels<R>,
+        style_id: StyleId,
+    ) -> Result<Self::Output<A, R>>;
+}
+
+impl<D: InferenceDomainExt> InferenceDomainCandidates for D {
+    type Output<A, R: InferenceRuntime> = Inferer<A, R, D>;
+
+    fn inferer<A, R: InferenceRuntime>(
+        loaded_models: &LoadedModels<R>,
+        style_id: StyleId,
+    ) -> Result<Self::Output<A, R>> {
+        loaded_models.inferer::<A, D>(style_id).ok_or_else(|| {
+            ErrorRepr::StyleNotFound {
+                style_id,
+                style_types: D::style_types(),
+            }
+            .into()
+        })
+    }
+}
+
+impl<D1: InferenceDomainExt, D2: InferenceDomainExt> InferenceDomainCandidates for (D1, D2) {
+    type Output<A, R: InferenceRuntime> = MaybeLegacyInferer<A, R, D1, D2>;
+
+    fn inferer<A, R: InferenceRuntime>(
+        loaded_models: &LoadedModels<R>,
+        style_id: StyleId,
+    ) -> Result<Self::Output<A, R>> {
+        loaded_models
+            .inferer::<A, D1>(style_id)
+            .map(MaybeLegacyInferer::Legacy)
+            .or_else(|| {
+                loaded_models
+                    .inferer::<A, D2>(style_id)
+                    .map(MaybeLegacyInferer::Modern)
+            })
+            .ok_or_else(|| todo!())
+    }
+}
+
+pub(crate) enum MaybeLegacyInferer<A, R: InferenceRuntime, D1: InferenceDomain, D2: InferenceDomain>
+{
+    Legacy(Inferer<A, R, D1>),
+    Modern(Inferer<A, R, D2>),
+}
+
+#[derive(Educe, derive_more::Debug)]
+#[educe(Clone)]
+pub(crate) struct Inferer<A, R: InferenceRuntime, D: InferenceDomain> {
+    #[debug("_")]
+    session_set: InferenceSessionSet<R, D>,
+    inner_voice_id: InnerVoiceId,
+    #[debug(ignore)]
+    _marker: PhantomData<fn(A) -> A>,
+}
+
+impl<A: infer::AsyncExt, R: InferenceRuntime, D: InferenceDomain> Inferer<A, R, D> {
+    pub(crate) async fn run<F, I>(
+        &self,
+        input: F,
+        cancellable: A::Cancellable,
+    ) -> crate::Result<<I::Signature as InferenceSignature>::Output>
+    where
+        F: FnOnce(InnerVoiceId) -> I,
+        I: InferenceInputSignature<Signature: InferenceSignature<Domain = D>>,
+    {
+        self.session_set
+            .get()
+            .run::<A>(input(self.inner_voice_id), cancellable)
+            .await
     }
 }
 
