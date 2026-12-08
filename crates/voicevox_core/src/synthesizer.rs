@@ -459,8 +459,9 @@ trait AsInner {
         kana: &str,
         style_id: StyleId,
     ) -> Result<Vec<AccentPhrase>> {
-        let accent_phrases = parse_kana(kana)?;
-        self.replace_mora_data(&accent_phrases, style_id).await
+        self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
+            .create_accent_phrases_from_kana(kana)
+            .await
     }
 
     async fn replace_mora_data(
@@ -498,8 +499,9 @@ trait AsInner {
         kana: &str,
         style_id: StyleId,
     ) -> Result<AudioQuery> {
-        let accent_phrases = self.create_accent_phrases_from_kana(kana, style_id).await?;
-        Ok(AudioQuery::from_accent_phrases(accent_phrases).with_kana(Some(kana.to_owned())))
+        self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
+            .create_audio_query_from_kana(kana)
+            .await
     }
 
     async fn tts_from_kana(
@@ -508,9 +510,9 @@ trait AsInner {
         style_id: StyleId,
         options: &TtsOptions<Self::Async>,
     ) -> Result<Vec<u8>> {
-        let audio_query = &self.create_audio_query_from_kana(kana, style_id).await?;
-        self.synthesis(audio_query, style_id, options.as_ref())
-            .await
+        let inferer = self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?;
+        let audio_query = &inferer.create_audio_query_from_kana(kana).await?;
+        inferer.synthesis(audio_query, options.as_ref()).await
     }
 
     async fn create_accent_phrases(
@@ -792,12 +794,22 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         Ok(accent_phrases.into())
     }
 
+    async fn create_audio_query_from_kana(&self, kana: &str) -> Result<AudioQuery> {
+        let accent_phrases = self.create_accent_phrases_from_kana(kana).await?;
+        Ok(AudioQuery::from_accent_phrases(accent_phrases).with_kana(Some(kana.to_owned())))
+    }
+
     async fn create_accent_phrases(
         &self,
         text: &str,
         text_analyzer: &impl crate::nonblocking::TextAnalyzer,
     ) -> Result<Vec<AccentPhrase>> {
         let accent_phrases = text_analyzer.analyze_(text).await?;
+        self.replace_mora_data(&accent_phrases).await
+    }
+
+    async fn create_accent_phrases_from_kana(&self, kana: &str) -> Result<Vec<AccentPhrase>> {
+        let accent_phrases = parse_kana(kana)?;
         self.replace_mora_data(&accent_phrases).await
     }
 
