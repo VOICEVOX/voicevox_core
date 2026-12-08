@@ -94,7 +94,7 @@ pub(crate) enum ErrorRepr {
     )]
     StyleNotFound {
         style_id: StyleId,
-        style_types: &'static BTreeSet<StyleType>,
+        style_types: BTreeSet<StyleType>,
     },
 
     #[error(

@@ -35,8 +35,7 @@
 
 ### Fixed
 
-- 人為的に以下のことをすると誤った`StyleNotFound`エラーが出る問題が解消されます [#1505]。
-    - `singing_teacher`の音声モデルを持たず`frame_decode`の音声モデルを持つVVMを作成し、長さ`0`フレームの`FrameAudioQuery`で`frame_synthesis`を行う。
+- 長さ`0`フレームの`FrameAudioQuery`で`frame_synthesis`を行ったときに、指定された`style_id`が`singing_teacher`のものだと誤って期待される問題が解消されます。これまでは長さゼロの音声が返るべきところ`StyleNotFound`エラーが発生したり、逆に誤って`singing_teacher`のスタイルを指定したときに正常に長さゼロの音声が返ってしまっていました ([#1505])。
 
 ## [0.17.1] - 2026-10-23 (+09:00)
 

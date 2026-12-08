@@ -340,7 +340,7 @@ impl<D: InferenceDomainExt> InferenceDomainCandidates for D {
         loaded_models.inferer::<A, D>(style_id).ok_or_else(|| {
             ErrorRepr::StyleNotFound {
                 style_id,
-                style_types: D::style_types(),
+                style_types: D::style_types().clone(),
             }
             .into()
         })
@@ -362,7 +362,13 @@ impl<D1: InferenceDomainExt, D2: InferenceDomainExt> InferenceDomainCandidates f
                     .inferer::<A, D2>(style_id)
                     .map(MaybeLegacyInferer::Modern)
             })
-            .ok_or_else(|| todo!())
+            .ok_or_else(|| {
+                ErrorRepr::StyleNotFound {
+                    style_id,
+                    style_types: D1::style_types() | D2::style_types(),
+                }
+                .into()
+            })
     }
 }
 
