@@ -17,6 +17,13 @@ public final class OnExistingVoiceModelId {
    * 再読み込みする。
    *
    * <p>VOICEVOX COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る。
+   *
+   * <p>ただし正確には以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
+   *
+   * <ul>
+   *   <li>指定された音声モデルを使った音声合成が実行中。
+   *   <li>指定された音声モデルを使った{@code SynthesisStream}が、閉じられずに存在している。
+   * </ul>
    */
   public static final OnExistingVoiceModelId RELOAD = new OnExistingVoiceModelId("RELOAD");
 

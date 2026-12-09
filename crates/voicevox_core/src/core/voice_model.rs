@@ -51,7 +51,7 @@ pub(super) type ModelBytesWithInnerVoiceIdsByDomain = inference_domain_map_value
 
 /// 音声モデルID。
 ///
-/// `Synthesizer`はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+/// `Synthesizer`はこのIDをキーとして、音声モデルの挿入・削除を行う。
 ///
 /// 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。[VOICEVOX/voicevox_vvm]で管理されているVVMでは、次の方針が取られている。
 ///

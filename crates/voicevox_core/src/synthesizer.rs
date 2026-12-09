@@ -1850,7 +1850,18 @@ pub(crate) mod blocking {
             }
         }
 
-        /// 音声モデルの読み込みを解除する。
+        /// 指定された音声モデルをこの`Synthesizer`から取り除く。
+        ///
+        /// 音声モデルを取り除くことでそれが占めていたメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+        ///
+        /// - 指定された音声モデルを使った音声合成が実行中。
+        /// - 指定された音声モデルを使った[`SynthesisStream`]が存在している。
+        ///
+        /// # Errors
+        ///
+        /// 指定された音声モデルがこの`Synthesizer`になかった場合、[`ErrorKind::ModelNotFound`]を表すエラーを返す。
+        ///
+        /// [`ErrorKind::ModelNotFound`]: crate::ErrorKind::ModelNotFound
         #[cfg_attr(doc, doc(alias = "voicevox_synthesizer_unload_voice_model"))]
         pub fn unload_voice_model(&self, voice_model_id: VoiceModelId) -> crate::Result<()> {
             self.0.unload_voice_model(voice_model_id)
@@ -2536,7 +2547,6 @@ pub(crate) mod blocking {
     ///
     /// 推論に失敗した、または推論結果が異常だった場合[`ErrorKind::RunModel`]を表すエラーを返す。
     ///
-    /// [アンロード]: self::Synthesizer::unload_voice_model
     /// [`into_static`メソッド]: Self::into_static
     /// [`ErrorKind::RunModel`]: crate::ErrorKind::RunModel
     #[derive(Debug)]
@@ -3178,7 +3188,18 @@ pub(crate) mod nonblocking {
             }
         }
 
-        /// 音声モデルの読み込みを解除する。
+        /// 指定された音声モデルをこの`Synthesizer`から取り除く。
+        ///
+        /// 音声モデルを取り除くことでそれが占めていたメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+        ///
+        /// - 指定された音声モデルを使った音声合成が実行中。
+        /// - 指定された音声モデルを使った[`SynthesisStream`]が存在している。
+        ///
+        /// # Errors
+        ///
+        /// 指定された音声モデルがこの`Synthesizer`になかった場合、[`ErrorKind::ModelNotFound`]を表すエラーを返す。
+        ///
+        /// [`ErrorKind::ModelNotFound`]: crate::ErrorKind::ModelNotFound
         pub fn unload_voice_model(&self, voice_model_id: VoiceModelId) -> Result<()> {
             self.0.unload_voice_model(voice_model_id)
         }
@@ -3847,7 +3868,7 @@ pub(crate) mod nonblocking {
     ///
     /// 推論に失敗した、または推論結果が異常だった場合[`ErrorKind::RunModel`]を表すエラーを返す。
     ///
-    /// [アンロード]: self::Synthesizer::unload_voice_model
+    /// [`into_static`メソッド]: Self::into_static
     /// [`ErrorKind::RunModel`]: crate::ErrorKind::RunModel
     #[derive(Debug)]
     pub struct SynthesisStream<'a>(SynthesisStreamInner<'a, BlockingThreadPool>);

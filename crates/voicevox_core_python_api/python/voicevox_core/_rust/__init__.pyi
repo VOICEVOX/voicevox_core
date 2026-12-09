@@ -133,7 +133,11 @@ class GetSupportedDevicesError(Exception):
     ...
 
 class StyleNotFoundError(KeyError):
-    """スタイルIDに対するスタイルが見つからなかった。"""
+    """
+    スタイルIDに対するスタイルが見つからなかった、または機能が不足している。
+
+    機能が不足している場合、メッセージにはスタイルが持つ機能と操作に必要な機能が示される。
+    """
 
     ...
 

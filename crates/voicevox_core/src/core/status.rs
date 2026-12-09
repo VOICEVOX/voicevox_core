@@ -1,5 +1,6 @@
 use std::{
-    fmt::{self, Debug},
+    collections::BTreeSet,
+    fmt::{self, Debug, Display},
     marker::PhantomData,
 };
 
@@ -7,10 +8,11 @@ use duplicate::{duplicate, duplicate_item};
 use educe::Educe;
 use enum_map::EnumMap;
 use indexmap::IndexMap;
-use itertools::iproduct;
+use itertools::{Itertools as _, iproduct};
+use thiserror::Error;
 
 use crate::{
-    Result,
+    Result, StyleType,
     error::{ErrorRepr, LoadModelError, LoadModelErrorKind, LoadModelResult},
 };
 
@@ -49,10 +51,58 @@ pub enum OnExistingVoiceModelId {
     ///
     /// VOICEVOX
     /// COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る。
+    ///
+    /// ただし正確には以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
+    ///
+    /// - 指定された音声モデルを使った音声合成が実行中。
+    /// - 指定された音声モデルを使った`SynthesisStream`が存在している。
     Reload,
 
     /// 何もしない。
     Skip,
+}
+
+// TODO: 次の破壊的変更のときに、別々のエラーに分離する
+
+#[derive(Debug, Error)]
+pub(crate) struct StyleNotFoundError {
+    style_id: StyleId,
+    details: StyleNotFoundErrorDetails,
+}
+
+#[derive(Debug)]
+pub(crate) enum StyleNotFoundErrorDetails {
+    NoSuchStyleId,
+    MissingFeatures {
+        expected: BTreeSet<StyleType>,
+        actual: BTreeSet<StyleType>,
+    },
+}
+
+impl Display for StyleNotFoundError {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { style_id, .. } = self;
+
+        return match &self.details {
+            StyleNotFoundErrorDetails::NoSuchStyleId => write!(
+                fmt,
+                "ID `{style_id}`のスタイルが見つかりませんでした。\
+                 対応する音声モデルがまだ読み込まれていないか、\
+                 `unload_voice_model`により取り除かれています",
+            ),
+            StyleNotFoundErrorDetails::MissingFeatures { expected, actual } => write!(
+                fmt,
+                "ID `{style_id}`のスタイルが持つ機能は`{actual}`ですが、\
+                 この操作を行うには`{expected}`が必要です",
+                actual = fmt_style_types(actual),
+                expected = fmt_style_types(expected),
+            ),
+        };
+
+        fn fmt_style_types(style_types: &BTreeSet<StyleType>) -> impl Display {
+            style_types.iter().format(" | ")
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -191,6 +241,24 @@ impl<R: InferenceRuntime> LoadedModels<R> {
 
     fn contains_style(&self, style_id: StyleId) -> bool {
         self.styles().any(|style| style.id == style_id)
+    }
+
+    fn style_not_found_error(
+        &self,
+        style_id: StyleId,
+        expected: BTreeSet<StyleType>,
+    ) -> StyleNotFoundError {
+        let actual = self
+            .styles()
+            .filter(|style| style.id == style_id)
+            .map(|style| style.r#type)
+            .collect::<BTreeSet<_>>();
+        let details = if actual.is_empty() {
+            StyleNotFoundErrorDetails::NoSuchStyleId
+        } else {
+            StyleNotFoundErrorDetails::MissingFeatures { expected, actual }
+        };
+        StyleNotFoundError { style_id, details }
     }
 
     /// 音声モデルを受け入れ可能かをチェックする。
@@ -338,11 +406,9 @@ impl<D: InferenceDomainExt> InferenceDomainCandidates for D {
         style_id: StyleId,
     ) -> Result<Self::Output<A, R>> {
         loaded_models.inferer::<A, D>(style_id).ok_or_else(|| {
-            ErrorRepr::StyleNotFound {
-                style_id,
-                style_types: D::style_types().clone(),
-            }
-            .into()
+            loaded_models
+                .style_not_found_error(style_id, D::style_types().clone())
+                .into()
         })
     }
 }
@@ -363,11 +429,9 @@ impl<D1: InferenceDomainExt, D2: InferenceDomainExt> InferenceDomainCandidates f
                     .map(MaybeLegacyInferer::Modern)
             })
             .ok_or_else(|| {
-                ErrorRepr::StyleNotFound {
-                    style_id,
-                    style_types: D1::style_types() | D2::style_types(),
-                }
-                .into()
+                loaded_models
+                    .style_not_found_error(style_id, D1::style_types() | D2::style_types())
+                    .into()
             })
     }
 }
@@ -475,8 +539,9 @@ mod tests {
                 InferenceOperation, InferenceRuntime, InferenceSessionOptions, InputScalarKind,
                 OutputScalarKind, OutputTensor, ParamInfo, PushInputTensor,
                 domains::{
-                    FrameDecodeOperation, InferenceDomainMap, SingingTeacherOperation,
-                    StreamingTalkOperation, TalkOperation, inference_domain_map,
+                    FrameDecodeDomain, FrameDecodeOperation, InferenceDomainMap,
+                    SingingTeacherDomain, SingingTeacherOperation, StreamingTalkOperation,
+                    TalkDomain, TalkOperation, inference_domain_map,
                 },
             },
             voice_model::{ModelBytes, ModelBytesWithInnerVoiceIdsByDomain, VoiceModelHeader},
@@ -544,6 +609,35 @@ mod tests {
         status: Status<InferenceRuntimeMock>,
     ) {
         assert!(!status.is_loaded_model(uuid!("00000000-0000-4000-a000-000000000001").into()));
+    }
+
+    #[rstest]
+    fn inferer_distinguishes_unknown_style_from_missing_features(
+        status: Status<InferenceRuntimeMock>,
+    ) {
+        let h = header(uuid!("00000000-0000-4000-a000-000000000001"), [0]);
+        status
+            .insert_model(&h, &DUMMY_CONTENTS, OnExistingVoiceModelId::Error)
+            .unwrap();
+
+        let err = status.inferer::<(), TalkDomain>(1.into()).unwrap_err();
+        assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
+        assert_eq!(
+            "ID `1`のスタイルが見つかりませんでした。対応する音声モデルがまだ読み込まれていないか、\
+             `unload_voice_model`により取り除かれています",
+            err.to_string(),
+        );
+
+        let err = status
+            .inferer::<(), (SingingTeacherDomain, FrameDecodeDomain)>(0.into())
+            .err()
+            .unwrap();
+        assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
+        assert_eq!(
+            "ID `0`のスタイルが持つ機能は`talk`ですが、\
+             この操作を行うには`singing_teacher | frame_decode | sing`が必要です",
+            err.to_string(),
+        );
     }
 
     #[rstest]

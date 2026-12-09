@@ -273,12 +273,22 @@ class Synthesizer:
         ...
     def unload_voice_model(self, voice_model_id: VoiceModelId | UUID) -> None:
         """
-        音声モデルの読み込みを解除する。
+        指定された音声モデルをこの ``Synthesizer`` から取り除く。
+
+        音声モデルを取り除くことでそれが占めていたメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+
+        - 指定された音声モデルを使った音声合成が実行中。
+        - 指定された音声モデルを使った :class:`SynthesisStream` が、空ではない状態で存在している。
 
         Parameters
         ----------
         voice_model_id
             音声モデルID。
+
+        Raises
+        ------
+        ModelNotFoundError
+            指定された音声モデルがこの ``Synthesizer`` になかった場合。
         """
         ...
     def is_loaded_voice_model(self, voice_model_id: VoiceModelId | UUID) -> bool:
@@ -594,8 +604,8 @@ class Synthesizer:
         InvalidQueryError
             ``audio_query`` が :attr:`不正 <voicevox_core.AudioQuery.validate>` な場合。
         StyleNotFoundError
-            ``style_id`` に対応する :attr:`"streaming_talk" <voicevox_core.StyleType>`
-            のスタイルが見つからなかった場合。
+            ``style_id`` に対応するスタイルが見つからないか、そのスタイルが
+            :attr:`"streaming_talk" <voicevox_core.StyleType>` に対応していない場合。
         RunModelError
             推論に失敗した、または推論結果が異常だった場合。
 
