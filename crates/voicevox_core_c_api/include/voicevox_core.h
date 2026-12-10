@@ -1455,7 +1455,7 @@ VoicevoxResultCode voicevox_synthesizer_load_voice_model(const struct VoicevoxSy
 /**
  * 指定された音声モデルを ::VoicevoxSynthesizer から取り除く。
  *
- * 音声モデルを取り除くことでそれが占めていたメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+ * 音声モデルを取り除くことでメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
  *
  * - 指定された音声モデルを使った処理が実行中。
  *
