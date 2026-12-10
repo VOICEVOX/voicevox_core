@@ -278,7 +278,7 @@ OnExistingVoiceModelId: TypeAlias = Literal["ERROR", "RELOAD", "SKIP"] | _Reserv
 
               ただし以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
 
-              - 指定された音声モデルを使った音声合成が実行中。
+              - 指定された音声モデルを使った処理が実行中。
               - 指定された音声モデルを使った ``SynthesisStream``
                 が、空ではない状態で存在している。
 ``"SKIP"``    スキップする。

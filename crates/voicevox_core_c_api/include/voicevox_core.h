@@ -162,7 +162,7 @@ enum VoicevoxOnExistingVoiceModelId
    *
    * ただし以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
    *
-   * - 指定された音声モデルを使った音声合成が実行中。
+   * - 指定された音声モデルを使った処理が実行中。
    */
   VOICEVOX_ON_EXISTING_VOICE_MODEL_ID_RELOAD = 1,
   /**
@@ -1457,7 +1457,7 @@ VoicevoxResultCode voicevox_synthesizer_load_voice_model(const struct VoicevoxSy
  *
  * 音声モデルを取り除くことでそれが占めていたメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
  *
- * - 指定された音声モデルを使った音声合成が実行中。
+ * - 指定された音声モデルを使った処理が実行中。
  *
  * @param [in] synthesizer 音声シンセサイザ
  * @param [in] model_id 音声モデルID
