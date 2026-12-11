@@ -526,7 +526,9 @@ impl ModelBytes {
 impl InferenceDomainMap<ManifestDomains> {
     /// manifestとして対応していない`StyleType`に対してエラーを返す。
     ///
-    /// `Status`はこのバリデーションを信頼し、`InferenceDomain`の不足時にパニックする。
+    /// `Status`はこのバリデーションを信頼し、`InferenceDomain`の不足時に[`StyleNotFoundError`]を出す。
+    ///
+    /// [`StyleNotFoundError`]: super::status::StyleNotFoundError
     fn check_acceptable(&self, metas: &[CharacterMeta]) -> std::result::Result<(), StyleType> {
         let err = metas
             .iter()
