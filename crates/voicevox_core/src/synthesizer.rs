@@ -13,7 +13,6 @@ use std::{
     fmt::{self, Debug},
     iter,
     marker::PhantomData,
-    num::Saturating,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll, ready},
@@ -63,8 +62,8 @@ use crate::{
             validate::{ValidatedNote, ValidatedScore},
         },
         talk::{
-            DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK, DecoderFeature, LengthedPhoneme,
-            ValidatedAccentPhrase, ValidatedMora, create_kana, initial_process, parse_kana,
+            DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK, DecoderFeature, ValidatedAccentPhrase,
+            ValidatedAudioQuery, create_kana_from_unvalidated, initial_process, parse_kana,
             split_mora,
         },
         to_s16le_pcm, wav_from_s16le,
@@ -72,7 +71,7 @@ use crate::{
     error::ErrorRepr,
     frame::{DEFAULT_SAMPLING_RATE, WAVE_SAMPLES_PER_FRAME},
     future::FutureExt as _,
-    numerics::{non_nan_finite_f32, positive_finite_f32},
+    numerics::positive_finite_f32,
 };
 
 pub const DEFAULT_CPU_NUM_THREADS: u16 = 0;
@@ -431,6 +430,7 @@ trait AsInner {
         style_id: StyleId,
         options: &SynthesisOptions<Self::Async>,
     ) -> Result<AudioFeature> {
+        let audio_query = &audio_query.to_validated()?;
         self.inferer::<StreamingTalkDomain>(style_id)?
             .create_audio_feature(audio_query, style_id, options)
             .await
@@ -449,6 +449,7 @@ trait AsInner {
         style_id: StyleId,
         options: &SynthesisOptions<Self::Async>,
     ) -> Result<Vec<u8>> {
+        let audio_query = &audio_query.to_validated()?;
         self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
             .synthesis(audio_query, options)
             .await
@@ -459,9 +460,11 @@ trait AsInner {
         kana: &str,
         style_id: StyleId,
     ) -> Result<Vec<AccentPhrase>> {
+        let accent_phrases = parse_kana(kana)?;
         self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
-            .create_accent_phrases_from_kana(kana)
+            .replace_mora_data(accent_phrases)
             .await
+            .map(|phrases| phrases.into_iter().map(Into::into).collect())
     }
 
     async fn replace_mora_data(
@@ -469,9 +472,15 @@ trait AsInner {
         accent_phrases: &[AccentPhrase],
         style_id: StyleId,
     ) -> Result<Vec<AccentPhrase>> {
+        let accent_phrases = accent_phrases
+            .iter()
+            .map(AccentPhrase::to_validated)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
         self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
             .replace_mora_data(accent_phrases)
             .await
+            .map(|phrases| phrases.into_iter().map(Into::into).collect())
     }
 
     async fn replace_phoneme_length(
@@ -479,9 +488,15 @@ trait AsInner {
         accent_phrases: &[AccentPhrase],
         style_id: StyleId,
     ) -> Result<Vec<AccentPhrase>> {
+        let accent_phrases = accent_phrases
+            .iter()
+            .map(AccentPhrase::to_validated)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
         self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
             .replace_phoneme_length(accent_phrases)
             .await
+            .map(|phrases| phrases.into_iter().map(Into::into).collect())
     }
 
     async fn replace_mora_pitch(
@@ -489,9 +504,15 @@ trait AsInner {
         accent_phrases: &[AccentPhrase],
         style_id: StyleId,
     ) -> Result<Vec<AccentPhrase>> {
+        let accent_phrases = accent_phrases
+            .iter()
+            .map(AccentPhrase::to_validated)
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
         self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
             .replace_mora_pitch(accent_phrases)
             .await
+            .map(|phrases| phrases.into_iter().map(Into::into).collect())
     }
 
     async fn create_audio_query_from_kana(
@@ -499,9 +520,11 @@ trait AsInner {
         kana: &str,
         style_id: StyleId,
     ) -> Result<AudioQuery> {
+        let accent_phrases = parse_kana(kana)?;
         self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
-            .create_audio_query_from_kana(kana)
+            .create_audio_query_from_analyzed(accent_phrases)
             .await
+            .map(Into::into)
     }
 
     async fn tts_from_kana(
@@ -510,9 +533,10 @@ trait AsInner {
         style_id: StyleId,
         options: &TtsOptions<Self::Async>,
     ) -> Result<Vec<u8>> {
-        let inferer = self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?;
-        let audio_query = &inferer.create_audio_query_from_kana(kana).await?;
-        inferer.synthesis(audio_query, options.as_ref()).await
+        let accent_phrases = parse_kana(kana)?;
+        self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
+            .tts_from_analyzed(accent_phrases, options)
+            .await
     }
 
     async fn create_accent_phrases(
@@ -523,18 +547,23 @@ trait AsInner {
     where
         Self::TextAnalyzer: crate::nonblocking::TextAnalyzer,
     {
-        self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
-            .create_accent_phrases(text, self.text_analyzer())
-            .await
+        let accent_phrases = self.text_analyzer().analyze_and_validate(text).await?;
+        let accent_phrases = self
+            .inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
+            .replace_mora_data(accent_phrases)
+            .await?;
+        Ok(accent_phrases.into_iter().map(Into::into).collect())
     }
 
     async fn create_audio_query(&self, text: &str, style_id: StyleId) -> Result<AudioQuery>
     where
         Self::TextAnalyzer: crate::nonblocking::TextAnalyzer,
     {
+        let accent_phrases = self.text_analyzer().analyze_and_validate(text).await?;
         self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
-            .create_audio_query(text, self.text_analyzer())
+            .create_audio_query_from_analyzed(accent_phrases)
             .await
+            .map(Into::into)
     }
 
     async fn tts(
@@ -546,11 +575,10 @@ trait AsInner {
     where
         Self::TextAnalyzer: crate::nonblocking::TextAnalyzer,
     {
-        let inferer = self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?;
-        let audio_query = &&inferer
-            .create_audio_query(text, self.text_analyzer())
-            .await?;
-        inferer.synthesis(audio_query, options.as_ref()).await
+        let accent_phrases = self.text_analyzer().analyze_and_validate(text).await?;
+        self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
+            .tts_from_analyzed(accent_phrases, options)
+            .await
     }
 
     async fn create_sing_frame_audio_query(
@@ -785,125 +813,75 @@ impl<A: AsyncExt> AsInner for InnerRefWithoutTextAnalyzer<'_, A> {
 impl<A: infer::AsyncExt, R: InferenceRuntime>
     MaybeLegacyInferer<A, R, TalkDomain, StreamingTalkDomain>
 {
-    async fn create_audio_query(
+    /// 与えられたテキスト解析結果に対し、音高・音素長の生成と音声合成を行う。
+    async fn tts_from_analyzed(
         &self,
-        text: &str,
-        text_analyzer: &impl crate::nonblocking::TextAnalyzer,
-    ) -> Result<AudioQuery> {
-        let accent_phrases = self.create_accent_phrases(text, text_analyzer).await?;
+        accent_phrases: Vec<ValidatedAccentPhrase<'_>>,
+        options: &TtsOptions<A>,
+    ) -> Result<Vec<u8>> {
+        let audio_query = &self
+            .create_audio_query_from_analyzed(accent_phrases)
+            .await?;
+        self.synthesis(audio_query, options.as_ref()).await
+    }
+
+    /// 与えられたテキスト解析結果に対して音高・音素長を生成し、[`ValidatedAudioQuery`]にして返す。
+    async fn create_audio_query_from_analyzed<'a>(
+        &self,
+        accent_phrases: Vec<ValidatedAccentPhrase<'a>>,
+    ) -> Result<ValidatedAudioQuery<'a>> {
+        let accent_phrases = self.replace_mora_data(accent_phrases).await?;
         Ok(accent_phrases.into())
     }
 
-    async fn create_audio_query_from_kana(&self, kana: &str) -> Result<AudioQuery> {
-        let accent_phrases = self.create_accent_phrases_from_kana(kana).await?;
-        Ok(AudioQuery::from_accent_phrases(accent_phrases).with_kana(Some(kana.to_owned())))
-    }
-
-    async fn create_accent_phrases(
+    async fn replace_mora_data<'a>(
         &self,
-        text: &str,
-        text_analyzer: &impl crate::nonblocking::TextAnalyzer,
-    ) -> Result<Vec<AccentPhrase>> {
-        let accent_phrases = text_analyzer.analyze_(text).await?;
-        self.replace_mora_data(&accent_phrases).await
-    }
-
-    async fn create_accent_phrases_from_kana(&self, kana: &str) -> Result<Vec<AccentPhrase>> {
-        let accent_phrases = parse_kana(kana)?;
-        self.replace_mora_data(&accent_phrases).await
-    }
-
-    async fn replace_mora_data(
-        &self,
-        accent_phrases: &[AccentPhrase],
-    ) -> Result<Vec<AccentPhrase>> {
+        accent_phrases: Vec<ValidatedAccentPhrase<'a>>,
+    ) -> Result<Vec<ValidatedAccentPhrase<'a>>> {
         let accent_phrases = self.replace_phoneme_length(accent_phrases).await?;
-        self.replace_mora_pitch(&accent_phrases).await
+        self.replace_mora_pitch(accent_phrases).await
     }
 
-    async fn replace_phoneme_length(
+    async fn replace_phoneme_length<'a>(
         &self,
-        accent_phrases: &[AccentPhrase],
-    ) -> Result<Vec<AccentPhrase>> {
-        let accent_phrases = &accent_phrases
-            .iter()
-            .map(AccentPhrase::to_validated)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-
-        let (_, phoneme_data_list) = initial_process(accent_phrases);
+        mut accent_phrases: Vec<ValidatedAccentPhrase<'a>>,
+    ) -> Result<Vec<ValidatedAccentPhrase<'a>>> {
+        let (_, phoneme_data_list) = initial_process(&accent_phrases);
 
         let (_, _, vowel_indexes_data) = split_mora(&phoneme_data_list);
 
         let phoneme_list_s = bytemuck::allocation::cast_vec(phoneme_data_list);
         let phoneme_length = self.predict_duration(phoneme_list_s.into()).await?;
 
-        let mut index = 0;
-        let new_accent_phrases = accent_phrases
-            .iter()
-            .map(|accent_phrase| ValidatedAccentPhrase {
-                moras: accent_phrase
-                    .moras
-                    .iter()
-                    .map(|mora| {
-                        let new_mora = ValidatedMora {
-                            consonant: mora.consonant.as_ref().map(|consonant| {
-                                consonant.with_length(
-                                    phoneme_length[vowel_indexes_data[index + 1] as usize - 1],
-                                )
-                            }),
-                            vowel: mora.vowel.with_length(
-                                phoneme_length[vowel_indexes_data[index + 1] as usize],
-                            ),
-                            ..mora.clone()
-                        };
-                        index += 1;
-                        new_mora
-                    })
-                    .collect(),
-                pause_mora: accent_phrase.pause_mora.as_ref().map(|pause_mora| {
-                    let new_pause_mora = ValidatedMora {
-                        vowel: pause_mora
-                            .vowel
-                            .with_length(phoneme_length[vowel_indexes_data[index + 1] as usize]),
-                        ..pause_mora.clone()
-                    };
-                    index += 1;
-                    new_pause_mora
-                }),
-                ..accent_phrase.clone()
-            })
-            .map(Into::into)
-            .collect();
-
-        return Ok(new_accent_phrases);
-
-        #[ext]
-        impl<P: Clone> LengthedPhoneme<P> {
-            fn with_length(&self, length: PositiveFinite<f32>) -> LengthedPhoneme<P> {
-                LengthedPhoneme {
-                    phoneme: self.phoneme.clone(),
-                    length,
+        let mut index = 1; // 先頭の無音を飛ばす
+        for phrase in &mut accent_phrases {
+            for mora in &mut phrase.moras {
+                let vowel_index = vowel_indexes_data[index] as usize;
+                if let Some(consonant) = &mut mora.consonant {
+                    consonant.length = phoneme_length[vowel_index - 1];
                 }
+                mora.vowel.length = phoneme_length[vowel_index];
+                index += 1;
+            }
+            if let Some(pause_mora) = &mut phrase.pause_mora {
+                pause_mora.vowel.length = phoneme_length[vowel_indexes_data[index] as usize];
+                index += 1;
             }
         }
+        Ok(accent_phrases)
     }
 
-    async fn replace_mora_pitch(
+    async fn replace_mora_pitch<'a>(
         &self,
-        accent_phrases: &[AccentPhrase],
-    ) -> Result<Vec<AccentPhrase>> {
-        let accent_phrases = &accent_phrases
-            .iter()
-            .map(AccentPhrase::to_validated)
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-
-        let (_, phoneme_data_list) = initial_process(accent_phrases);
+        mut accent_phrases: Vec<ValidatedAccentPhrase<'a>>,
+    ) -> Result<Vec<ValidatedAccentPhrase<'a>>> {
+        let (_, phoneme_data_list) = initial_process(&accent_phrases);
 
         let mut base_start_accent_list = vec![0];
         let mut base_end_accent_list = vec![0];
         let mut base_start_accent_phrase_list = vec![0];
         let mut base_end_accent_phrase_list = vec![0];
-        for accent_phrase in accent_phrases {
+        for accent_phrase in &accent_phrases {
             let mut accent = usize::from(accent_phrase.accent.get() != 1);
             create_one_accent_list(&mut base_start_accent_list, accent_phrase, accent as i32);
 
@@ -955,36 +933,16 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
             }
         }
 
-        let mut index = 0;
-        let new_accent_phrases = accent_phrases
-            .iter()
-            .map(|accent_phrase| ValidatedAccentPhrase {
-                moras: accent_phrase
-                    .moras
-                    .iter()
-                    .map(|mora| {
-                        let new_mora = ValidatedMora {
-                            pitch: f0_list[index + 1],
-                            ..mora.clone()
-                        };
-                        index += 1;
-                        new_mora
-                    })
-                    .collect(),
-                pause_mora: accent_phrase.pause_mora.as_ref().map(|pause_mora| {
-                    let new_pause_mora = ValidatedMora {
-                        pitch: f0_list[index + 1],
-                        ..pause_mora.clone()
-                    };
-                    index += 1;
-                    new_pause_mora
-                }),
-                ..accent_phrase.clone()
-            })
-            .map(Into::into)
-            .collect();
+        // TODO: MSRVが1.91になったら`std::iter::chain`にする
+        for (index, mora) in accent_phrases
+            .iter_mut()
+            .flat_map(|phrase| itertools::chain(&mut phrase.moras, &mut phrase.pause_mora))
+            .enumerate()
+        {
+            mora.pitch = f0_list[index + 1];
+        }
 
-        return Ok(new_accent_phrases);
+        return Ok(accent_phrases);
 
         fn create_one_accent_list(
             accent_list: &mut Vec<i64>,
@@ -1011,10 +969,9 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
 
     async fn synthesis(
         &self,
-        audio_query: &AudioQuery,
+        audio_query: &ValidatedAudioQuery<'_>,
         options: &SynthesisOptions<A>,
     ) -> Result<Vec<u8>> {
-        let audio_query = audio_query.to_validated()?;
         let DecoderFeature { f0, phoneme } =
             audio_query.decoder_feature(options.enable_interrogative_upspeak);
         let length = f0.len();
@@ -1189,17 +1146,10 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
 impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain> {
     async fn create_audio_feature(
         &self,
-        audio_query: &AudioQuery,
+        audio_query: &ValidatedAudioQuery<'_>,
         style_id: StyleId,
         options: &SynthesisOptions<A>,
     ) -> Result<AudioFeature> {
-        let Saturating(frame_length) = audio_query
-            .frame_length()
-            .enable_interrogative_upspeak(options.enable_interrogative_upspeak)
-            .calculate();
-
-        let audio_query = audio_query.to_validated()?;
-
         let DecoderFeature { f0, phoneme } =
             audio_query.decoder_feature(options.enable_interrogative_upspeak);
 
@@ -1214,8 +1164,13 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
 
         let audio_feature = AudioFeature::new(spec, style_id, audio_query.pcm_options());
 
+        let frame_length = AudioQuery::from(audio_query.clone())
+            .frame_length()
+            .enable_interrogative_upspeak(options.enable_interrogative_upspeak)
+            .calculate();
+
         assert_eq!(
-            frame_length,
+            frame_length.0,
             audio_feature.len(),
             "the actual `AudioFeature` length is different from expected value. this is a bug",
         );
@@ -1544,16 +1499,13 @@ impl<'a, A: AsyncExt> SynthesisStreamInner<'a, A> {
         style_id: StyleId,
         options: StreamingSynthesisOptions<A>,
     ) -> crate::Result<Self> {
-        let Saturating(frame_length) = audio_query
-            .frame_length()
-            .enable_interrogative_upspeak(options.synthesis.enable_interrogative_upspeak)
-            .calculate();
-        let (offset_frames, segment_frames) = options.segmentation.to_frames(frame_length);
+        let audio_query = audio_query.to_validated()?;
         let inferer = synthesizer.inferer::<StreamingTalkDomain>(style_id)?;
         let audio_feature = inferer
-            .create_audio_feature(audio_query, style_id, &options.synthesis)
+            .create_audio_feature(&audio_query, style_id, &options.synthesis)
             .await?;
         let full_frames = audio_feature.len();
+        let (offset_frames, segment_frames) = options.segmentation.to_frames(full_frames);
         let render_frames = full_frames - offset_frames;
         let render_wave_length = render_frames * WAVE_SAMPLES_PER_FRAME;
         let output_sampling_rate = audio_query.output_sampling_rate.get().get();
@@ -1679,7 +1631,7 @@ impl AudioQuery {
     /// アクセント句の配列からAudioQueryを作る。
     #[cfg_attr(doc, doc(alias = "voicevox_audio_query_create_from_accent_phrases"))]
     pub fn from_accent_phrases(accent_phrases: Vec<AccentPhrase>) -> Self {
-        let kana = create_kana(&accent_phrases);
+        let kana = create_kana_from_unvalidated(&accent_phrases);
         Self {
             accent_phrases,
             kana: Some(kana),
@@ -1717,20 +1669,23 @@ impl<T: crate::nonblocking::TextAnalyzer> T {
     }
 }
 
+#[ext]
+impl<T: crate::nonblocking::TextAnalyzer> T {
+    async fn analyze_and_validate(
+        &self,
+        text: &str,
+    ) -> crate::Result<Vec<ValidatedAccentPhrase<'static>>> {
+        self.analyze_(text)
+            .await?
+            .iter()
+            .map(|phrase| phrase.to_validated().map(ValidatedAccentPhrase::into_owned))
+            .collect()
+    }
+}
+
 impl Default for AudioQuery {
     fn default() -> Self {
-        Self {
-            accent_phrases: vec![],
-            speed_scale: positive_finite_f32!(1.),
-            pitch_scale: non_nan_finite_f32!(0.),
-            intonation_scale: non_nan_finite_f32!(1.),
-            volume_scale: positive_finite_f32!(1.),
-            pre_phoneme_length: positive_finite_f32!(0.1),
-            post_phoneme_length: positive_finite_f32!(0.1),
-            output_sampling_rate: Default::default(),
-            output_stereo: false,
-            kana: None,
-        }
+        ValidatedAudioQuery::default().into()
     }
 }
 

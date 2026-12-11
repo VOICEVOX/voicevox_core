@@ -3,7 +3,10 @@ use std::{borrow::Cow, num::NonZero};
 use tracing::warn;
 use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 
-use crate::error::{InvalidQueryError, InvalidQueryErrorSource};
+use crate::{
+    error::{InvalidQueryError, InvalidQueryErrorSource},
+    numerics::{non_nan_finite_f32, positive_finite_f32},
+};
 
 use super::{
     super::super::{
@@ -11,6 +14,7 @@ use super::{
         sampling_rate::SamplingRate,
         validate::Validate as _,
     },
+    super::kana_parser::create_kana_from_validated,
     AccentPhrase, AudioQuery, Mora,
 };
 
@@ -158,6 +162,13 @@ impl<'original> ValidatedMora<'original> {
             }
         }
     }
+
+    fn into_owned(self) -> ValidatedMora<'static> {
+        ValidatedMora {
+            text: Cow::Owned(self.text.into_owned()),
+            ..self
+        }
+    }
 }
 
 impl From<ValidatedMora<'_>> for Mora {
@@ -267,6 +278,18 @@ impl<'original> ValidatedAccentPhrase<'original> {
             }
         }
     }
+
+    pub(crate) fn into_owned(self) -> ValidatedAccentPhrase<'static> {
+        ValidatedAccentPhrase {
+            moras: self
+                .moras
+                .into_iter()
+                .map(ValidatedMora::into_owned)
+                .collect(),
+            pause_mora: self.pause_mora.map(ValidatedMora::into_owned),
+            ..self
+        }
+    }
 }
 
 impl From<ValidatedAccentPhrase<'_>> for AccentPhrase {
@@ -363,6 +386,41 @@ impl<'original> ValidatedAudioQuery<'original> {
                 source: Some(source),
             }
         }
+    }
+
+    pub(crate) fn from_accent_phrases_and_kana(
+        accent_phrases: Vec<ValidatedAccentPhrase<'original>>,
+        kana: String,
+    ) -> Self {
+        Self {
+            accent_phrases,
+            kana: Some(kana),
+            ..Self::default()
+        }
+    }
+}
+
+impl Default for ValidatedAudioQuery<'_> {
+    fn default() -> Self {
+        Self {
+            accent_phrases: vec![],
+            speed_scale: positive_finite_f32!(1.),
+            pitch_scale: non_nan_finite_f32!(0.),
+            intonation_scale: non_nan_finite_f32!(1.),
+            volume_scale: positive_finite_f32!(1.),
+            pre_phoneme_length: positive_finite_f32!(0.1),
+            post_phoneme_length: positive_finite_f32!(0.1),
+            output_sampling_rate: Default::default(),
+            output_stereo: false,
+            kana: None,
+        }
+    }
+}
+
+impl<'original> From<Vec<ValidatedAccentPhrase<'original>>> for ValidatedAudioQuery<'original> {
+    fn from(accent_phrases: Vec<ValidatedAccentPhrase<'original>>) -> Self {
+        let kana = create_kana_from_validated(&accent_phrases);
+        Self::from_accent_phrases_and_kana(accent_phrases, kana)
     }
 }
 
