@@ -13,6 +13,7 @@ use std::{
     fmt::{self, Debug},
     iter,
     marker::PhantomData,
+    num::Saturating,
     pin::Pin,
     sync::Arc,
     task::{Context, Poll, ready},
@@ -430,9 +431,13 @@ trait AsInner {
         style_id: StyleId,
         options: &SynthesisOptions<Self::Async>,
     ) -> Result<AudioFeature> {
+        let Saturating(frame_length) = audio_query
+            .frame_length()
+            .enable_interrogative_upspeak(options.enable_interrogative_upspeak)
+            .calculate();
         let audio_query = &audio_query.to_validated()?;
         self.inferer::<StreamingTalkDomain>(style_id)?
-            .create_audio_feature(audio_query, style_id, options)
+            .create_audio_feature(audio_query, frame_length, style_id, options)
             .await
     }
 
@@ -1147,6 +1152,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
     async fn create_audio_feature(
         &self,
         audio_query: &ValidatedAudioQuery<'_>,
+        expected_frame_length: usize,
         style_id: StyleId,
         options: &SynthesisOptions<A>,
     ) -> Result<AudioFeature> {
@@ -1164,13 +1170,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
 
         let audio_feature = AudioFeature::new(spec, style_id, audio_query.pcm_options());
 
-        let frame_length = AudioQuery::from(audio_query.clone())
-            .frame_length()
-            .enable_interrogative_upspeak(options.enable_interrogative_upspeak)
-            .calculate();
-
         assert_eq!(
-            frame_length.0,
+            expected_frame_length,
             audio_feature.len(),
             "the actual `AudioFeature` length is different from expected value. this is a bug",
         );
@@ -1499,13 +1500,17 @@ impl<'a, A: AsyncExt> SynthesisStreamInner<'a, A> {
         style_id: StyleId,
         options: StreamingSynthesisOptions<A>,
     ) -> crate::Result<Self> {
+        let Saturating(frame_length) = audio_query
+            .frame_length()
+            .enable_interrogative_upspeak(options.synthesis.enable_interrogative_upspeak)
+            .calculate();
+        let (offset_frames, segment_frames) = options.segmentation.to_frames(frame_length);
         let audio_query = audio_query.to_validated()?;
         let inferer = synthesizer.inferer::<StreamingTalkDomain>(style_id)?;
         let audio_feature = inferer
-            .create_audio_feature(&audio_query, style_id, &options.synthesis)
+            .create_audio_feature(&audio_query, frame_length, style_id, &options.synthesis)
             .await?;
         let full_frames = audio_feature.len();
-        let (offset_frames, segment_frames) = options.segmentation.to_frames(full_frames);
         let render_frames = full_frames - offset_frames;
         let render_wave_length = render_frames * WAVE_SAMPLES_PER_FRAME;
         let output_sampling_rate = audio_query.output_sampling_rate.get().get();
