@@ -531,6 +531,7 @@ mod tests {
     use crate::{
         CharacterMeta, CharacterVersion, OnExistingVoiceModelId, StyleMeta, StyleType,
         SupportedDevices,
+        core::infer::domains::{SingingTeacherDomain, StreamingTalkDomain},
     };
 
     use super::{
@@ -540,9 +541,8 @@ mod tests {
                 InferenceOperation, InferenceRuntime, InferenceSessionOptions, InputScalarKind,
                 OutputScalarKind, OutputTensor, ParamInfo, PushInputTensor,
                 domains::{
-                    FrameDecodeDomain, FrameDecodeOperation, InferenceDomainMap,
-                    SingingTeacherDomain, SingingTeacherOperation, StreamingTalkOperation,
-                    TalkDomain, TalkOperation, inference_domain_map,
+                    FrameDecodeOperation, InferenceDomainMap, SingingTeacherOperation,
+                    StreamingTalkOperation, TalkDomain, TalkOperation, inference_domain_map,
                 },
             },
             voice_model::{ModelBytes, ModelBytesWithInnerVoiceIdsByDomain, VoiceModelHeader},
@@ -630,12 +630,23 @@ mod tests {
         );
 
         let err = status
-            .inferer::<(), (SingingTeacherDomain, FrameDecodeDomain)>(0.into())
+            .inferer::<(), StreamingTalkDomain>(0.into())
             .unwrap_err();
         assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
         assert_eq!(
             "ID `0`のスタイルが持つ機能は`talk`ですが、\
-             この操作を行うには`singing_teacher | frame_decode | sing`が必要です",
+             この操作を行うには`streaming_talk`が必要です",
+            err.to_string(),
+        );
+
+        // TODO: #1499をやるときに`(SingingTeacherV1Domain, SingingTeacherV2Domain)`にする
+        let err = status
+            .inferer::<(), (SingingTeacherDomain, SingingTeacherDomain)>(0.into())
+            .unwrap_err();
+        assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
+        assert_eq!(
+            "ID `0`のスタイルが持つ機能は`talk`ですが、\
+             この操作を行うには`singing_teacher | sing`が必要です",
             err.to_string(),
         );
     }
