@@ -44,18 +44,25 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::format::Writer;
 use uuid::Uuid;
 use voicevox_core::__internal::interop::{
-    ApiNamesInErrorMessages, BlockingTextAnalyzerExt as _, DEFAULT_WORD_TYPE, ToJsonValue as _,
+    ApiNameInErrorMessages, ApiNamesInErrorMessages, BlockingTextAnalyzerExt as _,
+    DEFAULT_WORD_TYPE, ToJsonValue as _,
 };
 use voicevox_core::{
     AccentPhrase, AudioQuery, FrameAudioQuery, FramePhoneme, Mora, Note, Score, StyleId,
 };
 
-fn init_logger_once() {
+fn init_logger_once(mode: LibMode) {
     static ONCE: Once = Once::new();
 
     ONCE.call_once(|| {
         ApiNamesInErrorMessages::set(ApiNamesInErrorMessages {
-            synthesizer_unload_voice_model: "voicevox_synthesizer_unload_voice_model",
+            synthesizer_unload_voice_model: match mode {
+                LibMode::Pub => {
+                    ApiNameInErrorMessages::Some("voicevox_synthesizer_unload_voice_model")
+                }
+                #[cfg(feature = "load-onnxruntime")]
+                LibMode::CompatibleEngine => ApiNameInErrorMessages::Na,
+            },
         });
 
         let ansi = {
@@ -98,9 +105,16 @@ fn init_logger_once() {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LibMode {
+    Pub,
+    #[cfg(feature = "load-onnxruntime")]
+    CompatibleEngine,
+}
+
 macro_rules! deprecated_fn_impl {
     ($deprecated_fn_name:literal, $imp:ident($($args:tt)*)) => {{
-        init_logger_once();
+        init_logger_once(LibMode::Pub);
 
         static WARNING: std::sync::Once = std::sync::Once::new();
         WARNING.call_once(|| {
@@ -148,7 +162,7 @@ pub static voicevox_empty_bytes: &MaybeUninit<u8> = SliceElement::REF_FOR_EMPTY;
 /// \orig-impl{voicevox_get_onnxruntime_lib_min_required_minor_version}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_get_onnxruntime_lib_min_required_minor_version() -> u32 {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxOnnxruntime::LIB_MIN_REQUIRED_MINOR_VERSION
 }
 
@@ -160,7 +174,7 @@ pub extern "C" fn voicevox_get_onnxruntime_lib_min_required_minor_version() -> u
 /// \orig-impl{voicevox_get_onnxruntime_lib_max_supported_minor_version}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_get_onnxruntime_lib_max_supported_minor_version() -> u32 {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxOnnxruntime::LIB_MAX_SUPPORTED_MINOR_VERSION
 }
 
@@ -177,7 +191,7 @@ pub extern "C" fn voicevox_get_onnxruntime_lib_max_supported_minor_version() -> 
 #[cfg(feature = "load-onnxruntime")]
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_get_onnxruntime_lib_recommended_versioned_filename() -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     const FILENAME: &CStr = VoicevoxOnnxruntime::LIB_RECOMMENDED_VERSIONED_FILENAME;
     C_STRING_DROP_CHECKER.blacklist(FILENAME).as_ptr()
 }
@@ -193,7 +207,7 @@ pub extern "C" fn voicevox_get_onnxruntime_lib_recommended_versioned_filename() 
 #[cfg(feature = "load-onnxruntime")]
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_get_onnxruntime_lib_recommended_unversioned_filename() -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     const FILENAME: &CStr = VoicevoxOnnxruntime::LIB_RECOMMENDED_UNVERSIONED_FILENAME;
     C_STRING_DROP_CHECKER.blacklist(FILENAME).as_ptr()
 }
@@ -228,7 +242,7 @@ pub struct VoicevoxLoadOnnxruntimeOptions {
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_load_onnxruntime_options() -> VoicevoxLoadOnnxruntimeOptions
 {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let filename = VoicevoxOnnxruntime::LIB_RECOMMENDED_VERSIONED_FILENAME;
     let filename = C_STRING_DROP_CHECKER.blacklist(filename).as_ptr();
     VoicevoxLoadOnnxruntimeOptions { filename }
@@ -297,7 +311,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_load_once(
     options: VoicevoxLoadOnnxruntimeOptions,
     out_onnxruntime: NonNull<&'static VoicevoxOnnxruntime>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let filename = unsafe {
         // SAFETY: ユーザーに要求している条件で十分
         CStr::from_ptr(options.filename)
@@ -337,7 +351,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_load_once(
 pub unsafe extern "C" fn voicevox_onnxruntime_init_once(
     out_onnxruntime: NonNull<&'static VoicevoxOnnxruntime>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let instance = VoicevoxOnnxruntime::init_once()?;
         unsafe {
@@ -399,7 +413,7 @@ pub unsafe extern "C" fn voicevox_open_jtalk_rc_new(
     open_jtalk_dic_dir: *const c_char,
     out_open_jtalk: NonNull<NonNull<OpenJtalkRc>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let open_jtalk_dic_dir = ensure_utf8(unsafe { CStr::from_ptr(open_jtalk_dic_dir) })?;
@@ -424,7 +438,7 @@ pub extern "C" fn voicevox_open_jtalk_rc_use_user_dict(
     open_jtalk: *const OpenJtalkRc,
     user_dict: *const VoicevoxUserDict,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         open_jtalk.body().use_user_dict(&user_dict.body())?;
         Ok(())
@@ -447,7 +461,7 @@ pub unsafe extern "C" fn voicevox_open_jtalk_rc_analyze(
     text: *const c_char,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let text = unsafe {
         // SAFETY: The safety contract must be upheld by the caller.
         CStr::from_ptr(text)
@@ -483,7 +497,7 @@ pub unsafe extern "C" fn voicevox_open_jtalk_rc_analyze(
 /// \no-orig-impl{voicevox_open_jtalk_rc_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_open_jtalk_rc_delete(open_jtalk: *mut OpenJtalkRc) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     open_jtalk.drop_body();
 }
 
@@ -549,7 +563,7 @@ pub struct VoicevoxInitializeOptions {
 /// \no-orig-impl{voicevox_make_default_initialize_options}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_initialize_options() -> VoicevoxInitializeOptions {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxInitializeOptions::default()
 }
 
@@ -560,7 +574,7 @@ pub extern "C" fn voicevox_make_default_initialize_options() -> VoicevoxInitiali
 /// \orig-impl{voicevox_get_version}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_get_version() -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     return C_STRING_DROP_CHECKER.blacklist(VERSION).as_ptr();
 
     const VERSION: &CStr = if let Ok(version) =
@@ -602,7 +616,7 @@ pub unsafe extern "C" fn voicevox_audio_query_create_from_accent_phrases(
     accent_phrases_json: *const c_char,
     output_audio_query_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let accent_phrases_json = unsafe {
         // SAFETY: The safety contract must be upheld by the caller.
         CStr::from_ptr(accent_phrases_json)
@@ -639,7 +653,7 @@ pub struct VoicevoxAudioQueryFrameLengthOptions {
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_audio_query_frame_length_options()
 -> VoicevoxAudioQueryFrameLengthOptions {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     Default::default()
 }
 
@@ -799,7 +813,7 @@ pub unsafe extern "C" fn voicevox_audio_query_frame_length(
     options: VoicevoxAudioQueryFrameLengthOptions,
     output_frame_length: NonNull<usize>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
     into_result_code_with_error((|| {
@@ -841,7 +855,7 @@ pub unsafe extern "C" fn voicevox_audio_query_frame_length(
 pub unsafe extern "C" fn voicevox_audio_query_validate(
     audio_query_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
     into_result_code_with_error(AudioQuery::validate_json(audio_query_json).map(|_| ()))
@@ -871,7 +885,7 @@ pub unsafe extern "C" fn voicevox_audio_query_validate(
 pub unsafe extern "C" fn voicevox_accent_phrase_validate(
     accent_phrase_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let accent_phrase_json = unsafe { CStr::from_ptr(accent_phrase_json) };
     into_result_code_with_error(AccentPhrase::validate_json(accent_phrase_json).map(|_| ()))
@@ -898,7 +912,7 @@ pub unsafe extern "C" fn voicevox_accent_phrase_validate(
 /// \orig-impl{voicevox_mora_validate}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voicevox_mora_validate(mora_json: *const c_char) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let mora_json = unsafe { CStr::from_ptr(mora_json) };
     into_result_code_with_error(Mora::validate_json(mora_json).map(|_| ()))
@@ -926,7 +940,7 @@ pub unsafe extern "C" fn voicevox_mora_validate(mora_json: *const c_char) -> Voi
 /// \orig-impl{voicevox_score_validate}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voicevox_score_validate(score_json: *const c_char) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let score_json = unsafe { CStr::from_ptr(score_json) };
     into_result_code_with_error(Score::validate_json(score_json).map(|_| ()))
@@ -954,7 +968,7 @@ pub unsafe extern "C" fn voicevox_score_validate(score_json: *const c_char) -> V
 /// \orig-impl{voicevox_note_validate}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voicevox_note_validate(note_json: *const c_char) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let note_json = unsafe { CStr::from_ptr(note_json) };
     into_result_code_with_error(Note::validate_json(note_json).map(|_| ()))
@@ -986,7 +1000,7 @@ pub unsafe extern "C" fn voicevox_note_validate(note_json: *const c_char) -> Voi
 pub unsafe extern "C" fn voicevox_frame_audio_query_validate(
     frame_audio_query_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let frame_audio_query_json = unsafe { CStr::from_ptr(frame_audio_query_json) };
     into_result_code_with_error(FrameAudioQuery::validate_json(frame_audio_query_json).map(|_| ()))
@@ -1014,7 +1028,7 @@ pub unsafe extern "C" fn voicevox_frame_audio_query_validate(
 pub unsafe extern "C" fn voicevox_frame_phoneme_validate(
     frame_phoneme_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let frame_phoneme_json = unsafe { CStr::from_ptr(frame_phoneme_json) };
     into_result_code_with_error(FramePhoneme::validate_json(frame_phoneme_json).map(|_| ()))
@@ -1043,7 +1057,7 @@ pub unsafe extern "C" fn voicevox_ensure_compatible(
     score_json: *const c_char,
     frame_audio_query_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
 
     // SAFETY: The safety contract must be upheld by the caller.
     let score_json = unsafe { CStr::from_ptr(score_json) };
@@ -1084,7 +1098,7 @@ pub unsafe extern "C" fn voicevox_wav_from_s16le(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     if pcm.is_null() {
         panic!(
             "`pcm`は非ヌルのポインタでなくてはなりません{}",
@@ -1160,7 +1174,7 @@ pub unsafe extern "C" fn voicevox_voice_model_file_open(
     path: *const c_char,
     out_model: NonNull<NonNull<VoicevoxVoiceModelFile>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let path = ensure_utf8(unsafe { CStr::from_ptr(path) })?;
@@ -1187,7 +1201,7 @@ pub unsafe extern "C" fn voicevox_voice_model_file_id(
     model: *const VoicevoxVoiceModelFile,
     output_voice_model_id: NonNull<[u8; 16]>,
 ) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let id = model.body().id().0.into_bytes();
     unsafe { output_voice_model_id.write_unaligned(id) };
 }
@@ -1206,7 +1220,7 @@ pub unsafe extern "C" fn voicevox_voice_model_file_id(
 pub extern "C" fn voicevox_voice_model_file_create_metas_json(
     model: *const VoicevoxVoiceModelFile,
 ) -> *mut c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     C_STRING_DROP_CHECKER.whitelist(model.metas()).into_raw()
 }
 
@@ -1222,7 +1236,7 @@ pub extern "C" fn voicevox_voice_model_file_create_metas_json(
 /// \no-orig-impl{voicevox_voice_model_file_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_voice_model_file_delete(model: *mut VoicevoxVoiceModelFile) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     model.drop_body();
 }
 
@@ -1260,7 +1274,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_new(
     options: VoicevoxInitializeOptions,
     out_synthesizer: NonNull<NonNull<VoicevoxSynthesizer>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let synthesizer = VoicevoxSynthesizer::new(onnxruntime, open_jtalk, options)?;
         // SAFETY: The safety contract must be upheld by the caller.
@@ -1281,7 +1295,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_new(
 /// \no-orig-impl{voicevox_synthesizer_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_synthesizer_delete(synthesizer: *mut VoicevoxSynthesizer) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     synthesizer.drop_body();
 }
 
@@ -1302,7 +1316,7 @@ pub struct VoicevoxLoadVoiceModelOptions {
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_load_voice_model_options() -> VoicevoxLoadVoiceModelOptions
 {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxLoadVoiceModelOptions::default()
 }
 
@@ -1322,7 +1336,7 @@ pub extern "C" fn voicevox_synthesizer_load_voice_model(
     model: *const VoicevoxVoiceModelFile,
     options: VoicevoxLoadVoiceModelOptions,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let VoicevoxLoadVoiceModelOptions { on_existing } = options;
     into_result_code_with_error(synthesizer.load_voice_model(&model.body(), on_existing.into()))
 }
@@ -1350,7 +1364,7 @@ pub extern "C" fn voicevox_synthesizer_unload_voice_model(
     synthesizer: *const VoicevoxSynthesizer,
     model_id: VoicevoxVoiceModelId<'_>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let model_id = model_id.to_model_id();
     into_result_code_with_error(synthesizer.unload_voice_model(model_id).map_err(Into::into))
 }
@@ -1382,7 +1396,7 @@ pub extern "C" fn voicevox_synthesizer_get_onnxruntime(
 pub extern "C" fn voicevox_synthesizer_is_gpu_mode(
     synthesizer: *const VoicevoxSynthesizer,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     synthesizer.body().is_gpu_mode()
 }
 
@@ -1404,7 +1418,7 @@ pub extern "C" fn voicevox_synthesizer_is_loaded_voice_model(
     synthesizer: *const VoicevoxSynthesizer,
     model_id: VoicevoxVoiceModelId<'_>,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let model_id = model_id.to_model_id();
     synthesizer.body().is_loaded_voice_model(model_id)
 }
@@ -1423,7 +1437,7 @@ pub extern "C" fn voicevox_synthesizer_is_loaded_voice_model(
 pub extern "C" fn voicevox_synthesizer_create_metas_json(
     synthesizer: *const VoicevoxSynthesizer,
 ) -> *mut c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let metas = synthesizer.metas();
     C_STRING_DROP_CHECKER.whitelist(metas).into_raw()
 }
@@ -1458,7 +1472,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_create_supported_devices_json(
     onnxruntime: &'static VoicevoxOnnxruntime,
     output_supported_devices_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let supported_devices = CString::new(onnxruntime.0.supported_devices()?.to_json()).unwrap();
         unsafe {
@@ -1507,7 +1521,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_audio_query_from_kana(
     style_id: VoicevoxStyleId,
     output_audio_query_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let kana = unsafe { CStr::from_ptr(kana) };
@@ -1566,7 +1580,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_audio_query(
     style_id: VoicevoxStyleId,
     output_audio_query_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let text = unsafe { CStr::from_ptr(text) };
@@ -1621,7 +1635,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_accent_phrases_from_kana(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let kana = ensure_utf8(unsafe { CStr::from_ptr(kana) })?;
@@ -1678,7 +1692,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_accent_phrases(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let text = ensure_utf8(unsafe { CStr::from_ptr(text) })?;
@@ -1726,7 +1740,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_replace_mora_data(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let accent_phrases_json = unsafe { CStr::from_ptr(accent_phrases_json) };
@@ -1770,7 +1784,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_replace_phoneme_length(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let accent_phrases_json = unsafe { CStr::from_ptr(accent_phrases_json) };
@@ -1814,7 +1828,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_replace_mora_pitch(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let accent_phrases_json = unsafe { CStr::from_ptr(accent_phrases_json) };
@@ -1849,7 +1863,7 @@ pub struct VoicevoxSynthesisOptions {
 /// \no-orig-impl{voicevox_make_default_synthesis_options}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_synthesis_options() -> VoicevoxSynthesisOptions {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxSynthesisOptions::default()
 }
 
@@ -1883,7 +1897,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_synthesis(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
@@ -1934,7 +1948,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_audio_feature(
     options: VoicevoxSynthesisOptions,
     out_audio_feature: NonNull<NonNull<VoicevoxAudioFeature>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
@@ -1979,7 +1993,7 @@ pub struct VoicevoxAudioFeature {
 /// \orig-impl{voicevox_audio_feature_len}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_audio_feature_len(audio_feature: *const VoicevoxAudioFeature) -> usize {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     audio_feature.len()
 }
 
@@ -1995,7 +2009,7 @@ pub extern "C" fn voicevox_audio_feature_len(audio_feature: *const VoicevoxAudio
 pub extern "C" fn voicevox_audio_feature_is_empty(
     audio_feature: *const VoicevoxAudioFeature,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     audio_feature.is_empty()
 }
 
@@ -2032,7 +2046,7 @@ pub unsafe extern "C" fn voicevox_audio_feature_slice(
     allow_start_exceeds_end: bool,
     output: NonNull<VoicevoxAudioFeatureSlice>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let slice = audio_feature.slice(
             start_inclusive,
@@ -2081,7 +2095,7 @@ pub extern "C" fn voicevox_audio_feature_slice_new(
     clamp: bool,
     allow_start_exceeds_end: bool,
 ) -> VoicevoxAudioFeatureSlice {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxAudioFeatureSlice::new(audio_feature, clamp, allow_start_exceeds_end)
 }
 
@@ -2106,7 +2120,7 @@ pub unsafe extern "C" fn voicevox_audio_feature_slice_len(
     audio_feature_slice: VoicevoxAudioFeatureSlice,
     output: NonNull<usize>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let len = audio_feature_slice.len()?;
         // SAFETY: The safety contract must be upheld by the caller.
@@ -2136,7 +2150,7 @@ pub unsafe extern "C" fn voicevox_audio_feature_slice_is_empty(
     audio_feature_slice: VoicevoxAudioFeatureSlice,
     output: NonNull<bool>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let is_empty = audio_feature_slice.is_empty()?;
         // SAFETY: The safety contract must be upheld by the caller.
@@ -2178,7 +2192,7 @@ pub unsafe extern "C" fn voicevox_audio_feature_slice_slice(
     allow_start_exceeds_end: bool,
     output: NonNull<VoicevoxAudioFeatureSlice>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let new_slice = audio_feature_slice.slice(
             start_inclusive,
@@ -2221,7 +2235,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_render(
     output_pcm_length: NonNull<usize>,
     output_pcm: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let pcm = audio_feature_slice.with_rust_api(|audio_feature_slice| {
             synthesizer
@@ -2247,7 +2261,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_render(
 /// \no-orig-impl{voicevox_audio_feature_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_audio_feature_delete(audio_feature: *mut VoicevoxAudioFeature) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     audio_feature.drop_body();
 }
 
@@ -2267,7 +2281,7 @@ pub struct VoicevoxTtsOptions {
 /// \no-orig-impl{voicevox_make_default_tts_options}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_tts_options() -> VoicevoxTtsOptions {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxTtsOptions::default()
 }
 
@@ -2301,7 +2315,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_tts_from_kana(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let kana = ensure_utf8(unsafe { CStr::from_ptr(kana) })?;
@@ -2354,7 +2368,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_tts(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let text = ensure_utf8(unsafe { CStr::from_ptr(text) })?;
@@ -2424,7 +2438,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_audio_query(
     style_id: VoicevoxStyleId,
     output_frame_audio_query_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let score_json = unsafe { CStr::from_ptr(score_json) };
@@ -2483,7 +2497,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_f0(
     style_id: VoicevoxStyleId,
     output_f0_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let score_json = unsafe { CStr::from_ptr(score_json) };
@@ -2540,7 +2554,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_volume(
     style_id: VoicevoxStyleId,
     output_volume_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let score_json = unsafe { CStr::from_ptr(score_json) };
@@ -2608,7 +2622,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_frame_synthesis(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let frame_audio_query_json = unsafe { CStr::from_ptr(frame_audio_query_json) };
@@ -2656,7 +2670,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_frame_synthesis(
 /// \no-orig-impl{voicevox_string_free}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voicevox_string_free(string: *mut c_char) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     if let Some(string) = C_STRING_DROP_CHECKER.check(string) {
         // SAFETY: The safety contract must be upheld by the caller.
         drop(unsafe { CString::from_raw(string.as_ptr()) });
@@ -2721,7 +2735,7 @@ pub unsafe extern "C" fn voicevox_json_free(json: *mut c_char) {
 /// \no-orig-impl{voicevox_bytes_free}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_bytes_free(bytes: *mut u8) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     U8_SLICE_OWNER.drop_for(bytes);
 }
 
@@ -2776,7 +2790,7 @@ pub extern "C" fn voicevox_wav_free(wav: *mut u8) {
 pub extern "C" fn voicevox_error_result_to_message(
     result_code: VoicevoxResultCode,
 ) -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let message = result_code::error_result_to_message(result_code);
     C_STRING_DROP_CHECKER.blacklist(message).as_ptr()
 }
@@ -2845,7 +2859,7 @@ pub extern "C" fn voicevox_user_dict_word_make(
     pronunciation: *const c_char,
     accent_type: usize,
 ) -> VoicevoxUserDictWord {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxUserDictWord {
         surface,
         pronunciation,
@@ -2863,7 +2877,7 @@ pub extern "C" fn voicevox_user_dict_word_make(
 /// \orig-impl{voicevox_user_dict_new}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_user_dict_new() -> NonNull<VoicevoxUserDict> {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxUserDict::new(Default::default())
 }
 
@@ -2884,7 +2898,7 @@ pub unsafe extern "C" fn voicevox_user_dict_load(
     user_dict: *const VoicevoxUserDict,
     dict_path: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let dict_path = ensure_utf8(unsafe { CStr::from_ptr(dict_path) })?;
         user_dict.body().load(dict_path)?;
@@ -2916,7 +2930,7 @@ pub unsafe extern "C" fn voicevox_user_dict_add_word(
     word: *const VoicevoxUserDictWord,
     output_word_uuid: NonNull<[u8; 16]>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let word = unsafe { word.read_unaligned().try_into_word() }?;
@@ -2948,7 +2962,7 @@ pub unsafe extern "C" fn voicevox_user_dict_update_word(
     word_uuid: &[u8; 16],
     word: *const VoicevoxUserDictWord,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let word_uuid = Uuid::from_slice(word_uuid).map_err(CApiError::InvalidUuid)?;
         // SAFETY: The safety contract must be upheld by the caller.
@@ -2976,7 +2990,7 @@ pub extern "C" fn voicevox_user_dict_remove_word(
     user_dict: *const VoicevoxUserDict,
     word_uuid: &[u8; 16],
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let word_uuid = Uuid::from_slice(word_uuid).map_err(CApiError::InvalidUuid)?;
         user_dict.body().remove_word(word_uuid)?;
@@ -3004,7 +3018,7 @@ pub unsafe extern "C" fn voicevox_user_dict_to_json(
     user_dict: *const VoicevoxUserDict,
     output_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let json = user_dict.body().to_json();
     let json = CString::new(json).expect("\\0を含まない文字列であることが保証されている");
     // SAFETY: The safety contract must be upheld by the caller.
@@ -3025,7 +3039,7 @@ pub extern "C" fn voicevox_user_dict_import(
     user_dict: *const VoicevoxUserDict,
     other_dict: *const VoicevoxUserDict,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         user_dict.body().import(&other_dict.body())?;
         Ok(())
@@ -3048,7 +3062,7 @@ pub unsafe extern "C" fn voicevox_user_dict_save(
     user_dict: *const VoicevoxUserDict,
     path: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let path = ensure_utf8(unsafe { CStr::from_ptr(path) })?;
@@ -3069,6 +3083,6 @@ pub unsafe extern "C" fn voicevox_user_dict_save(
 /// \no-orig-impl{voicevox_user_dict_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_user_dict_delete(user_dict: *mut VoicevoxUserDict) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     user_dict.drop_body();
 }

@@ -12,7 +12,7 @@ pub use crate::{
         user_dict::{DEFAULT_WORD_TYPE, InvalidWordError},
     },
     engine::validate::Validate,
-    error::ApiNamesInErrorMessages,
+    error::{ApiNameInErrorMessages, ApiNamesInErrorMessages},
     frame::WAVE_SAMPLES_PER_FRAME,
     synthesizer::{
         BlockingTextAnalyzerExt, DEFAULT_CPU_NUM_THREADS, DEFAULT_HEAVY_INFERENCE_CANCELLABLE,

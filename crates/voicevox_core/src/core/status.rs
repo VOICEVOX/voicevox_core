@@ -14,7 +14,8 @@ use thiserror::Error;
 use crate::{
     Result, StyleType,
     error::{
-        ApiNamesInErrorMessages, ErrorRepr, LoadModelError, LoadModelErrorKind, LoadModelResult,
+        ApiNameInErrorMessages, ApiNamesInErrorMessages, ErrorRepr, LoadModelError,
+        LoadModelErrorKind, LoadModelResult,
     },
 };
 
@@ -86,13 +87,19 @@ impl Display for StyleNotFoundError {
         let Self { style_id, .. } = self;
 
         match &self.details {
-            StyleNotFoundErrorDetails::NoSuchStyleId => write!(
-                fmt,
-                "ID `{style_id}`のスタイルが見つかりませんでした。\
-                 対応する音声モデルがまだ読み込まれていないか、\
-                 `{unload_voice_model}`により取り除かれています",
-                unload_voice_model = ApiNamesInErrorMessages::get().synthesizer_unload_voice_model,
-            ),
+            StyleNotFoundErrorDetails::NoSuchStyleId => {
+                write!(fmt, "ID `{style_id}`のスタイルが見つかりませんでした。")?;
+                match ApiNamesInErrorMessages::get().synthesizer_unload_voice_model {
+                    ApiNameInErrorMessages::Some(unload_voice_model) => write!(
+                        fmt,
+                        "対応する音声モデルがまだ読み込まれていないか、\
+                         `{unload_voice_model}`により取り除かれています",
+                    ),
+                    ApiNameInErrorMessages::Na => {
+                        fmt.write_str("対応する音声モデルがまだ読み込まれていません")
+                    }
+                }
+            }
             StyleNotFoundErrorDetails::MissingFeatures { expected, actual } => write!(
                 fmt,
                 "ID `{style_id}`のスタイルが持つ機能は`{{{actual}}}`ですが、\

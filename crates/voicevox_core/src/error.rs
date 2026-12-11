@@ -16,13 +16,15 @@ use uuid::Uuid;
 
 #[derive(Clone, Copy)]
 pub struct ApiNamesInErrorMessages {
-    pub synthesizer_unload_voice_model: &'static str,
+    pub synthesizer_unload_voice_model: ApiNameInErrorMessages,
 }
 
 impl ApiNamesInErrorMessages {
     pub fn get() -> Self {
         *API_NAMES_IN_ERROR_MESSAGES.get_or_init(|| Self {
-            synthesizer_unload_voice_model: "Synthesizer::unload_voice_model",
+            synthesizer_unload_voice_model: ApiNameInErrorMessages::Some(
+                "Synthesizer::unload_voice_model",
+            ),
         })
     }
 
@@ -34,6 +36,12 @@ impl ApiNamesInErrorMessages {
             .set(names)
             .unwrap_or_else(|_| panic!("already set"));
     }
+}
+
+#[derive(Clone, Copy)]
+pub enum ApiNameInErrorMessages {
+    Some(&'static str),
+    Na,
 }
 
 static API_NAMES_IN_ERROR_MESSAGES: OnceLock<ApiNamesInErrorMessages> = OnceLock::new();

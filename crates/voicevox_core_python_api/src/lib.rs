@@ -24,7 +24,7 @@ use pyo3::{
     wrap_pyfunction,
 };
 use voicevox_core::{
-    __internal::interop::{ApiNamesInErrorMessages, raii::MaybeClosed},
+    __internal::interop::{ApiNameInErrorMessages, ApiNamesInErrorMessages, raii::MaybeClosed},
     AccentPhrase, AudioQuery, FRAME_RATE, FrameAudioQuery, FramePhoneme, Mora, Note, Score,
     UserDictWord,
 };
@@ -33,7 +33,9 @@ use voicevox_core::{
 #[pyo3(name = "_rust")]
 fn rust(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
     ApiNamesInErrorMessages::set(ApiNamesInErrorMessages {
-        synthesizer_unload_voice_model: "Synthesizer.unload_voice_model",
+        synthesizer_unload_voice_model: ApiNameInErrorMessages::Some(
+            "Synthesizer.unload_voice_model",
+        ),
     });
 
     pyo3_log::init();
