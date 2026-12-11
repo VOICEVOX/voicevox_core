@@ -10,9 +10,33 @@ use crate::{
 };
 //use engine::
 use duplicate::duplicate_item;
-use std::{fmt::Debug, path::PathBuf};
+use std::{fmt::Debug, path::PathBuf, sync::OnceLock};
 use thiserror::Error;
 use uuid::Uuid;
+
+#[derive(Clone, Copy)]
+pub struct ApiNamesInErrorMessages {
+    pub synthesizer_unload_voice_model: &'static str,
+}
+
+impl ApiNamesInErrorMessages {
+    pub fn get() -> Self {
+        *API_NAMES_IN_ERROR_MESSAGES.get_or_init(|| Self {
+            synthesizer_unload_voice_model: "Synthesizer::unload_voice_model",
+        })
+    }
+
+    /// # Panics
+    ///
+    /// 既にsetされているとパニックする。
+    pub fn set(names: Self) {
+        API_NAMES_IN_ERROR_MESSAGES
+            .set(names)
+            .unwrap_or_else(|_| panic!("already set"));
+    }
+}
+
+static API_NAMES_IN_ERROR_MESSAGES: OnceLock<ApiNamesInErrorMessages> = OnceLock::new();
 
 /// VOICEVOX COREのエラー。
 #[derive(Error, Debug)]

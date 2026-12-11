@@ -13,7 +13,9 @@ use thiserror::Error;
 
 use crate::{
     Result, StyleType,
-    error::{ErrorRepr, LoadModelError, LoadModelErrorKind, LoadModelResult},
+    error::{
+        ApiNamesInErrorMessages, ErrorRepr, LoadModelError, LoadModelErrorKind, LoadModelResult,
+    },
 };
 
 use super::{
@@ -83,24 +85,21 @@ impl Display for StyleNotFoundError {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self { style_id, .. } = self;
 
-        return match &self.details {
+        match &self.details {
             StyleNotFoundErrorDetails::NoSuchStyleId => write!(
                 fmt,
                 "ID `{style_id}`のスタイルが見つかりませんでした。\
                  対応する音声モデルがまだ読み込まれていないか、\
-                 `unload_voice_model`により取り除かれています",
+                 `{unload_voice_model}`により取り除かれています",
+                unload_voice_model = ApiNamesInErrorMessages::get().synthesizer_unload_voice_model,
             ),
             StyleNotFoundErrorDetails::MissingFeatures { expected, actual } => write!(
                 fmt,
-                "ID `{style_id}`のスタイルが持つ機能は`{actual}`ですが、\
+                "ID `{style_id}`のスタイルが持つ機能は`{{{actual}}}`ですが、\
                  この操作を行うには`{expected}`が必要です",
-                actual = fmt_style_types(actual),
-                expected = fmt_style_types(expected),
+                actual = actual.iter().format(", "),
+                expected = expected.iter().format(" | "),
             ),
-        };
-
-        fn fmt_style_types(style_types: &BTreeSet<StyleType>) -> impl Display {
-            style_types.iter().format(" | ")
         }
     }
 }
@@ -625,7 +624,7 @@ mod tests {
         assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
         assert_eq!(
             "ID `1`のスタイルが見つかりませんでした。対応する音声モデルがまだ読み込まれていないか、\
-             `unload_voice_model`により取り除かれています",
+             `Synthesizer::unload_voice_model`により取り除かれています",
             err.to_string(),
         );
 
@@ -634,7 +633,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
         assert_eq!(
-            "ID `0`のスタイルが持つ機能は`talk`ですが、\
+            "ID `0`のスタイルが持つ機能は`{talk}`ですが、\
              この操作を行うには`streaming_talk`が必要です",
             err.to_string(),
         );
@@ -645,7 +644,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
         assert_eq!(
-            "ID `0`のスタイルが持つ機能は`talk`ですが、\
+            "ID `0`のスタイルが持つ機能は`{talk}`ですが、\
              この操作を行うには`singing_teacher | sing`が必要です",
             err.to_string(),
         );

@@ -24,13 +24,18 @@ use pyo3::{
     wrap_pyfunction,
 };
 use voicevox_core::{
-    __internal::interop::raii::MaybeClosed, AccentPhrase, AudioQuery, FRAME_RATE, FrameAudioQuery,
-    FramePhoneme, Mora, Note, Score, UserDictWord,
+    __internal::interop::{ApiNamesInErrorMessages, raii::MaybeClosed},
+    AccentPhrase, AudioQuery, FRAME_RATE, FrameAudioQuery, FramePhoneme, Mora, Note, Score,
+    UserDictWord,
 };
 
 #[pymodule]
 #[pyo3(name = "_rust")]
 fn rust(py: Python<'_>, module: &Bound<'_, PyModule>) -> PyResult<()> {
+    ApiNamesInErrorMessages::set(ApiNamesInErrorMessages {
+        synthesizer_unload_voice_model: "Synthesizer.unload_voice_model",
+    });
+
     pyo3_log::init();
 
     module.add("__version__", pyproject_project_version!())?;

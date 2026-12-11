@@ -44,7 +44,7 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::format::Writer;
 use uuid::Uuid;
 use voicevox_core::__internal::interop::{
-    BlockingTextAnalyzerExt as _, DEFAULT_WORD_TYPE, ToJsonValue as _,
+    ApiNamesInErrorMessages, BlockingTextAnalyzerExt as _, DEFAULT_WORD_TYPE, ToJsonValue as _,
 };
 use voicevox_core::{
     AccentPhrase, AudioQuery, FrameAudioQuery, FramePhoneme, Mora, Note, Score, StyleId,
@@ -54,6 +54,10 @@ fn init_logger_once() {
     static ONCE: Once = Once::new();
 
     ONCE.call_once(|| {
+        ApiNamesInErrorMessages::set(ApiNamesInErrorMessages {
+            synthesizer_unload_voice_model: "voicevox_synthesizer_unload_voice_model",
+        });
+
         let ansi = {
             // anstyle系のクレートを利用して次の2つを行う。
             //
