@@ -36,6 +36,20 @@ def test_streaming_synthesis(synthesizer: Synthesizer) -> None:
     assert wav1[:44] == wav2[:44] and len(wav1) == len(wav2)
 
 
+def test_streaming_synthesis_continues_after_close(synthesizer: Synthesizer) -> None:
+    TEXT = "こんにちは？"
+    STYLE_ID = 302
+
+    wav1 = synthesizer.tts(TEXT, STYLE_ID)
+
+    query = synthesizer.create_audio_query(TEXT, STYLE_ID)
+    wav_stream = synthesizer.streaming_synthesis(query, STYLE_ID)
+    synthesizer.close()
+    wav2 = b"".join(wav_stream)
+
+    assert wav1[:44] == wav2[:44] and len(wav1) == len(wav2)
+
+
 @pytest.fixture
 def synthesizer() -> Synthesizer:
     onnxruntime = Onnxruntime.load_once(filename=conftest.onnxruntime_filename)

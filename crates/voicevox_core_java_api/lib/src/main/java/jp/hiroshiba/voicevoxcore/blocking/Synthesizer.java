@@ -20,6 +20,7 @@ import jp.hiroshiba.voicevoxcore.StyleType;
 import jp.hiroshiba.voicevoxcore.exceptions.IncompatibleQueriesException;
 import jp.hiroshiba.voicevoxcore.exceptions.InvalidModelDataException;
 import jp.hiroshiba.voicevoxcore.exceptions.InvalidQueryException;
+import jp.hiroshiba.voicevoxcore.exceptions.ModelNotFoundException;
 import jp.hiroshiba.voicevoxcore.exceptions.RunModelException;
 import jp.hiroshiba.voicevoxcore.exceptions.StyleNotFoundException;
 import jp.hiroshiba.voicevoxcore.internal.Convert;
@@ -109,9 +110,17 @@ public final class Synthesizer {
   }
 
   /**
-   * 音声モデルの読み込みを解除する。
+   * 指定された音声モデルをこの{@code Synthesizer}から取り除く。
    *
-   * @param voiceModelId 読み込みを解除する音声モデルのID。
+   * <p>音声モデルを取り除くことでメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+   *
+   * <ul>
+   *   <li>指定された音声モデルを使った処理が実行中。
+   *   <li>指定された音声モデルを使った{@link SynthesisStream}が、閉じられずに存在している。
+   * </ul>
+   *
+   * @param voiceModelId 取り除く音声モデルのID
+   * @throws ModelNotFoundException 指定された音声モデルがこの{@code Synthesizer}になかった場合
    */
   public void unloadVoiceModel(UUID voiceModelId) {
     rsUnloadVoiceModel(voiceModelId);
@@ -401,7 +410,8 @@ public final class Synthesizer {
    * @param styleId スタイルID
    * @return 歌唱音声合成用のクエリ
    * @throws InvalidQueryException {@code score}に対する{@link Score#validate}が失敗する場合
-   * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからなかった場合
+   * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからないか、そのスタイルの種類が{@link
+   *     StyleType#SINGING_TEACHER}と{@link StyleType#SING}のどちらでもない場合
    * @throws RunModelException 推論に失敗した場合
    */
   @Nonnull
@@ -435,7 +445,8 @@ public final class Synthesizer {
    * @throws InvalidQueryException {@code score}に対する{@link Score#validate}、もしくは{@code
    *     frameAudioQuery}に対する{@link FrameAudioQuery#validate}が失敗する場合
    * @throws IncompatibleQueriesException {@code score}と{@code FrameAudioQuery}の組み合わせが不正である場合
-   * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからなかった場合
+   * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからないか、そのスタイルの種類が{@link
+   *     StyleType#SINGING_TEACHER}と{@link StyleType#SING}のどちらでもない場合
    * @throws RunModelException 推論に失敗した場合
    */
   @Nonnull
@@ -464,7 +475,8 @@ public final class Synthesizer {
    * @throws InvalidQueryException {@code score}に対する{@link Score#validate}、もしくは{@code
    *     frameAudioQuery}に対する{@link FrameAudioQuery#validate}が失敗する場合
    * @throws IncompatibleQueriesException {@code score}と{@code FrameAudioQuery}の組み合わせが不正である場合
-   * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからなかった場合
+   * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからないか、そのスタイルの種類が{@link
+   *     StyleType#SINGING_TEACHER}と{@link StyleType#SING}のどちらでもない場合
    * @throws RunModelException 推論に失敗した場合
    */
   @Nonnull
@@ -491,7 +503,8 @@ public final class Synthesizer {
    * @return WAVデータ
    * @throws InvalidQueryException {@code frameAudioQuery}に対する{@link
    *     FrameAudioQuery#validate}が失敗する場合
-   * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからなかった場合
+   * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからないか、そのスタイルの種類が{@link
+   *     StyleType#FRAME_DECODE}と{@link StyleType#SING}のどちらでもない場合
    * @throws RunModelException 推論に失敗した場合
    */
   @Nonnull
@@ -854,8 +867,8 @@ public final class Synthesizer {
      *
      * @return {@link SynthesisStream}。
      * @throws InvalidQueryException {@code audioQuery}が不正な場合。
-     * @throws StyleNotFoundException {@code styleId}に対応する、ストリーミング音声合成({@code
-     *     streaming_talk})のスタイルが見つからなかった場合。
+     * @throws StyleNotFoundException {@code styleId}に対応するスタイルが見つからないか、そのスタイルの種類が{@link
+     *     StyleType#STREAMING_TALK}でない場合。
      * @throws RunModelException 推論に失敗した場合。
      * @throws IllegalArgumentException {@code startOffset}または{@code segmentLength}が範囲外の場合。
      */

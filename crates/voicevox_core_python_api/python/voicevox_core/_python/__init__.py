@@ -56,7 +56,7 @@ VoiceModelId = NewType("VoiceModelId", UUID)
 """
 音声モデルID。
 
-``Synthesizer`` はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+``Synthesizer`` はこのIDをキーとして、音声モデルの挿入・削除を行う。
 
 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。 `VOICEVOX/voicevox_vvm <https://github.com/VOICEVOX/voicevox_vvm>`_ で管理されているVVMでは、次の方針が取られている。
 
@@ -266,13 +266,21 @@ def _(mode: AccelerationMode):
 
 OnExistingVoiceModelId: TypeAlias = Literal["ERROR", "RELOAD", "SKIP"] | _Reserved
 """
-``Synthesizer::load_voice_model`` の実行時に、同じ ``id`` の ``VoiceModelFile`` が既に読み込まれていたときのふるまい。
+``Synthesizer.load_voice_model`` の実行時に、同じ ``id`` の ``VoiceModelFile`` が既に読み込まれていたときのふるまい。
 
 ============= =============================================
 値            説明
 ``"ERROR"``   エラー。デフォルトのふるまい。
-``"RELOAD"``  再読み込みする。VOICEVOX
+``"RELOAD"``  再読み込みする。
+
+              VOICEVOX
               COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る。
+
+              ただし以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
+
+              - 指定された音声モデルを使った処理が実行中。
+              - 指定された音声モデルを使った ``SynthesisStream``
+                が、空ではない状態で存在している。
 ``"SKIP"``    スキップする。
 ``_Reserved`` 将来のために予約されている値。この値が存在することは決してない。
               ``str`` のサブタイプであるため、 ``OnExistingVoiceModelId`` を ``str`` として

@@ -909,15 +909,13 @@ unsafe extern "system" fn Java_jp_hiroshiba_voicevoxcore_blocking_Synthesizer_rs
         }?
         .clone();
 
-        let stream_internal = SynthesisStreamBody::try_new(internal, |internal| {
-            internal
-                .streaming_synthesis(&audio_query, voicevox_core::StyleId::new(style_id))
-                .enable_interrogative_upspeak(enable_interrogative_upspeak)
-                .start_offset(start_offset)
-                .segment_length(segment_length)
-                .perform()
-        })?;
-        let stream_internal = Arc::new(Closable::new(stream_internal));
+        let stream_internal = internal
+            .streaming_synthesis(&audio_query, voicevox_core::StyleId::new(style_id))
+            .enable_interrogative_upspeak(enable_interrogative_upspeak)
+            .start_offset(start_offset)
+            .segment_length(segment_length)
+            .perform()?;
+        let stream_internal = Arc::new(Closable::new(SynthesisStreamBody::new(stream_internal)));
 
         let stream = env.new_object(object!("blocking/SynthesisStream"), "()V", &[])?;
         unsafe {

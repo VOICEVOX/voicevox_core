@@ -19,14 +19,26 @@
 
 ### Added
 
-- \[Java\] `Synthesizer::streamingSynthesis`と`SynthesisStream`が追加されます ([#1480])。
+- \[Java\] `Synthesizer::streamingSynthesis`と`SynthesisStream`が追加されます ([#1480], [#1505])。
 
 ### Changed
 
+- `Synthesizer`が並行に動作する仕組みを変えました。これにより、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます。詳細は`Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`の説明をご覧ください ([#1505])。
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
-- \[Rust\] 依存ライブラリが変化します ([#1489])。
+- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505])。
     - \[削除\] `derive-getters@0.2`
+    - \[追加\] `bytemuck@1`の`extern_crate_alloc`フィーチャ
+- \[Rust,Python\] `SynthesisStream`が元の`Synthesizer`の参照を丸ごと持たなくなります。Rust APIではシグネチャを保つために引き続きライフタイムパラメータを持ちますが、`into_static`というメソッドで`'static`にできます。これにより、`SynthesisStream`がまだ空ではない間に以下のことが可能になります ([#1505])。
+    - 対象の音声モデルに対して`unload_voice_model`を行った後に、`SynthesisStream`での音声合成を続ける。以前は`StyleNotFound`エラーになっていました。
+    - `Synthesizer`をデストラクト/クローズする。以前はRust APIの場合不可能で、Python APIの場合デッドロックを引き起こしていました。
 - \[C,Python,Java,ダウンローダー\] \[macOS,iOS\] リリースされるバイナリがすべて、`macos-15`および`macos-15-intel`のデフォルトのXcodeでビルドされるようになります。動作対象環境は変わらないはずです ([#1491])。
+
+### Fixed
+
+- `StyleNotFound`エラーの文面が改善され、以下の場合が区別されるようになります ([#1505])。
+    - IDに対するスタイル自体が存在しない場合
+    - IDに対するスタイルは存在するものの必要な機能が不足している場合
+- 長さ`0`フレームの`FrameAudioQuery`で`frame_synthesis`を行ったときに、指定された`style_id`が`singing_teacher`のものだと誤って期待される問題が解消されます。これまでは長さゼロの音声が返るべきところ`StyleNotFound`エラーが発生したり、逆に誤って`singing_teacher`のスタイルを指定したときに正常に長さゼロの音声が返ってしまっていました ([#1505])。
 
 ## [0.17.1] - 2026-10-23 (+09:00)
 
@@ -1624,6 +1636,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1480]: https://github.com/VOICEVOX/voicevox_core/pull/1480
 [#1489]: https://github.com/VOICEVOX/voicevox_core/pull/1489
 [#1491]: https://github.com/VOICEVOX/voicevox_core/pull/1491
+[#1505]: https://github.com/VOICEVOX/voicevox_core/pull/1505
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 

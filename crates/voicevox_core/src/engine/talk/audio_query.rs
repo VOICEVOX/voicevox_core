@@ -82,16 +82,6 @@ pub struct AccentPhrase {
     pub is_interrogative: bool,
 }
 
-impl AccentPhrase {
-    pub(super) fn set_pause_mora(&mut self, pause_mora: Option<Mora>) {
-        self.pause_mora = pause_mora;
-    }
-
-    pub(super) fn set_is_interrogative(&mut self, is_interrogative: bool) {
-        self.is_interrogative = is_interrogative;
-    }
-}
-
 /// AudioQuery (音声合成用のクエリ)。
 ///
 /// # Serde
@@ -203,12 +193,6 @@ pub struct AudioQuery {
     ///
     /// [`Synthesizer::create_audio_query`]: crate::blocking::Synthesizer::create_audio_query
     pub kana: Option<String>,
-}
-
-impl AudioQuery {
-    pub(crate) fn with_kana(self, kana: Option<String>) -> Self {
-        Self { kana, ..self }
-    }
 }
 
 #[cfg(test)]
