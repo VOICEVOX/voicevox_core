@@ -436,6 +436,7 @@ impl<D1: InferenceDomainExt, D2: InferenceDomainExt> InferenceDomainCandidates f
     }
 }
 
+#[cfg_attr(test, derive(derive_more::Debug))]
 pub(crate) enum MaybeLegacyInferer<A, R: InferenceRuntime, D1: InferenceDomain, D2: InferenceDomain>
 {
     Legacy(Inferer<A, R, D1>),
@@ -630,8 +631,7 @@ mod tests {
 
         let err = status
             .inferer::<(), (SingingTeacherDomain, FrameDecodeDomain)>(0.into())
-            .err()
-            .unwrap();
+            .unwrap_err();
         assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
         assert_eq!(
             "ID `0`のスタイルが持つ機能は`talk`ですが、\
