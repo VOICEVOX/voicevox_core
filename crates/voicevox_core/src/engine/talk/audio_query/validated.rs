@@ -321,7 +321,7 @@ pub(crate) struct ValidatedAudioQuery<'original> {
     pub(in crate::engine) post_phoneme_length: PositiveFinite<f32>,
     pub(crate) output_sampling_rate: SamplingRate,
     pub(crate) output_stereo: bool,
-    pub(in crate::engine) kana: Option<String>,
+    pub(crate) kana: Option<String>,
 }
 
 impl<'original> ValidatedAudioQuery<'original> {

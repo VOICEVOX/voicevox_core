@@ -19,7 +19,7 @@ use std::{
     task::{Context, Poll, ready},
 };
 use sync_wrapper::SyncFuture;
-use tracing::info;
+use tracing::{info, warn};
 use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 
 use crate::{
@@ -526,10 +526,19 @@ trait AsInner {
         style_id: StyleId,
     ) -> Result<AudioQuery> {
         let accent_phrases = parse_kana(kana)?;
-        self.inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
+        let mut audio_query = self
+            .inferer::<(TalkDomain, StreamingTalkDomain)>(style_id)?
             .create_audio_query_from_analyzed(accent_phrases)
-            .await
-            .map(Into::into)
+            .await?;
+        if audio_query.kana.as_deref() != Some(kana) {
+            if !kana.contains('\0')
+                && let Some(recreated_kana) = &audio_query.kana
+            {
+                warn!("fixing `{recreated_kana}` → `{kana}`. this is a bug");
+            }
+            audio_query.kana = Some(kana.to_owned());
+        }
+        Ok(audio_query.into())
     }
 
     async fn tts_from_kana(
