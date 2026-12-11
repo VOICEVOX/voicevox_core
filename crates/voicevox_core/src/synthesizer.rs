@@ -1028,6 +1028,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                 phoneme_length
             }
         };
+        // FIXME: 長さもチェックしないと添字でのパニックを引き起こす
         let output = ensure_non_nan_finite(&output.into_vec(), |invalid| {
             anyhow!("`predict_duration` returned an array that contains: {invalid}")
         })?;
@@ -1089,6 +1090,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
             }
         };
 
+        // FIXME: 長さもチェックしないと添字でのパニックを引き起こす
         ensure_non_nan_finite(&output.into_vec(), |invalid| {
             anyhow!("`predict_intonation` returned an array that contains: {invalid}")
         })
