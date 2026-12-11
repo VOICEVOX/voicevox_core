@@ -23,7 +23,7 @@
 
 ### Changed
 
-- `Synthesizer`が並行に動作する仕組みを変えました。これにより、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます。また、`unload_voice_model`と`OnExistingVoiceModelId::Reload`の説明を変えました ([#1505])。
+- `Synthesizer`が並行に動作する仕組みを変えました。これにより、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます。詳細は`Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`の説明をご覧ください ([#1505])。
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
 - \[Rust\] 依存ライブラリが変化します ([#1489], [#1505])。
     - \[削除\] `derive-getters@0.2`
