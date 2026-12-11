@@ -155,7 +155,14 @@ enum VoicevoxOnExistingVoiceModelId
    */
   VOICEVOX_ON_EXISTING_VOICE_MODEL_ID_ERROR = 0,
   /**
-   * 再読み込みする。VOICEVOX COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る
+   * 再読み込みする。
+   *
+   * VOICEVOX
+   * COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る。
+   *
+   * ただし以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
+   *
+   * - 指定された音声モデルを使った処理が実行中。
    */
   VOICEVOX_ON_EXISTING_VOICE_MODEL_ID_RELOAD = 1,
   /**
@@ -198,7 +205,7 @@ enum VoicevoxResultCode
    */
   VOICEVOX_RESULT_INIT_INFERENCE_RUNTIME_ERROR = 29,
   /**
-   * スタイルIDに対するスタイルが見つからなかった
+   * スタイルIDに対するスタイルが見つからなかった、または機能が不足している
    */
   VOICEVOX_RESULT_STYLE_NOT_FOUND_ERROR = 6,
   /**
@@ -490,7 +497,7 @@ typedef struct VoicevoxLoadVoiceModelOptions {
 /**
  * 音声モデルID。
  *
- * ::VoicevoxSynthesizer はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+ * ::VoicevoxSynthesizer はこのIDをキーとして、音声モデルの挿入・削除を行う。
  *
  * 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。[VOICEVOX/voicevox_vvm]で管理されているVVMでは、次の方針が取られている。
  *
@@ -1446,12 +1453,17 @@ VoicevoxResultCode voicevox_synthesizer_load_voice_model(const struct VoicevoxSy
                                                          struct VoicevoxLoadVoiceModelOptions options);
 
 /**
- * 音声モデルの読み込みを解除する。
+ * 指定された音声モデルを ::VoicevoxSynthesizer から取り除く。
+ *
+ * 音声モデルを取り除くことでメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+ *
+ * - 指定された音声モデルを使った処理が実行中。
  *
  * @param [in] synthesizer 音声シンセサイザ
  * @param [in] model_id 音声モデルID
  *
- * @returns 結果コード
+ * @returns 結果コード。エラーは
+ *          \ref VOICEVOX_RESULT_MODEL_NOT_FOUND_ERROR
  *
  * \safety{
  * - `model_id`は<a href="#voicevox-core-safety">読み込みについて有効</a>でなければならない。

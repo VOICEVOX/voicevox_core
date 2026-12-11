@@ -46,6 +46,25 @@ async def test_streaming_synthesis(synthesizer: Synthesizer) -> None:
     assert wav1[:44] == wav2[:44] and len(wav1) == len(wav2)
 
 
+@pytest.mark.asyncio
+async def test_streaming_synthesis_continues_after_close(
+    synthesizer: Synthesizer,
+) -> None:
+    TEXT = "こんにちは？"
+    STYLE_ID = 302
+
+    wav1 = await synthesizer.tts(TEXT, STYLE_ID)
+
+    query = await synthesizer.create_audio_query(TEXT, STYLE_ID)
+    wav_stream = await synthesizer.streaming_synthesis(query, STYLE_ID)
+    await synthesizer.close()
+    wav2 = b""
+    async for chunk in wav_stream:
+        wav2 += chunk
+
+    assert wav1[:44] == wav2[:44] and len(wav1) == len(wav2)
+
+
 @pytest_asyncio.fixture
 async def synthesizer() -> Synthesizer:
     onnxruntime = await Onnxruntime.load_once(filename=conftest.onnxruntime_filename)

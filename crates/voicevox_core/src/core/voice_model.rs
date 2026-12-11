@@ -3,7 +3,7 @@
 //! VVM ファイルの定義と形式は[ドキュメント](../../../docs/guide/dev/vvm.md)を参照。
 
 pub(super) mod compat;
-pub(super) mod manifest;
+pub(crate) mod manifest;
 
 use std::{
     collections::HashMap,
@@ -48,7 +48,7 @@ pub(super) type ModelBytesWithInnerVoiceIdsByDomain = inference_domain_map_value
 
 /// 音声モデルID。
 ///
-/// `Synthesizer`はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+/// `Synthesizer`はこのIDをキーとして、音声モデルの挿入・削除を行う。
 ///
 /// 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。[VOICEVOX/voicevox_vvm]で管理されているVVMでは、次の方針が取られている。
 ///
@@ -553,7 +553,9 @@ impl ModelBytes {
 impl InferenceDomainMap<ManifestDomains> {
     /// manifestとして対応していない`StyleType`に対してエラーを返す。
     ///
-    /// `Status`はこのバリデーションを信頼し、`InferenceDomain`の不足時にパニックする。
+    /// `Status`はこのバリデーションを信頼し、`InferenceDomain`の不足時に[`StyleNotFoundError`]を出す。
+    ///
+    /// [`StyleNotFoundError`]: super::status::StyleNotFoundError
     fn check_acceptable(&self, metas: &[CharacterMeta]) -> std::result::Result<(), StyleType> {
         let err = metas
             .iter()
