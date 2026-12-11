@@ -76,6 +76,7 @@ bypass = [
     { name = "pyo3", version = "0.27", build-script = "bc1e24239c1bc3ae77706ddfe418544131a0cd00cb8f3dac13d7a6389399511e" }, # https://docs.rs/crate/pyo3/0.27.2/source/build.rs
     { name = "pyo3-build-config", version = "0.27", build-script = "ffcc7dcd075be5c5f157e98c6aeec86a1e22fcb40089c49a0d2ebc852da80387" }, # https://docs.rs/crate/pyo3-build-config/0.27.2/source/build.rs
     { name = "pyo3-macros-backend", version = "0.27", build-script = "297616b244181f0f18db54be8cd5762d7fba19298b6221f4cff668a34abd24f2" }, # https://docs.rs/crate/pyo3-macros-backend/0.27.2/source/build.rs
+    { name = "quote", version = "1", build-script = "cd6808c02e476b09a520105e2c6f6d325cccb1ecd542cbbcc836a0ae6f6fb0f1" }, # https://docs.rs/crate/quote/1.0.47/source/build.rs
     { name = "rayon-core", version = "1", build-script = "fa31cb198b772600d100a7c403ddedccef637d2e6b2da431fa7f02ca41307fc6" }, # https://docs.rs/crate/rayon-core/1.12.1/source/build.rs
     { name = "ref-cast", version = "1", build-script = "606c77f4c4497ccb44841cbf7c13bf7f0d46a887163f7476b77722accc04acae" }, # https://docs.rs/crate/ref-cast/1.0.23/source/build.rs
     { name = "rstest_macros", version = "0.14", build-script = "d2973e71d6322a29cf96a47e957e60ed0ce83822878c436f22bda0d33253c5a6" }, # https://docs.rs/crate/rstest_macros/0.14.0/source/build.rs
