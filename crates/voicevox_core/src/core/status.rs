@@ -153,6 +153,7 @@ impl<R: InferenceRuntime> Status<R> {
         &self,
         model_id: VoiceModelId,
         input: I,
+        shrunk_memory: bool,
         cancellable: A::Cancellable,
     ) -> Result<<I::Signature as InferenceSignature>::Output>
     where
@@ -161,7 +162,7 @@ impl<R: InferenceRuntime> Status<R> {
         <I::Signature as InferenceSignature>::Domain: InferenceDomainExt,
     {
         let sess = self.loaded_models.lock().unwrap().get(model_id);
-        sess.run::<A>(input, cancellable).await
+        sess.run::<A>(input, shrunk_memory, cancellable).await
     }
 }
 
@@ -737,11 +738,15 @@ mod tests {
             Ok(((), in_infos.to_owned(), out_infos.to_owned()))
         }
 
-        fn run_blocking(_: Self::RunContext) -> anyhow::Result<Vec<OutputTensor>> {
+        fn run_blocking(_: Self::RunContext, _: bool) -> anyhow::Result<Vec<OutputTensor>> {
             unimplemented!();
         }
 
-        async fn run_async(_: Self::RunContext, _: bool) -> anyhow::Result<Vec<OutputTensor>> {
+        async fn run_async(
+            _: Self::RunContext,
+            _: bool,
+            _: bool,
+        ) -> anyhow::Result<Vec<OutputTensor>> {
             unimplemented!();
         }
     }

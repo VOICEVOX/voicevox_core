@@ -1173,12 +1173,17 @@ impl<A: AsyncExt> AsInner for InnerRefWithoutTextAnalyzer<'_, A> {
     }
 }
 
+const SHRUNK_MEMORY_THRESHOLD_PHONEME_LENGTH: usize = 255;
+const SHRUNK_MEMORY_THRESHOLD_TALK_FRAME_LENGTH: usize = 1500;
+const SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH: usize = 2000;
+
 impl<R: InferenceRuntime> Status<R> {
     async fn predict_duration<A: infer::AsyncExt>(
         &self,
         phoneme_vector: ndarray::Array1<i64>,
         style_id: StyleId,
     ) -> Result<Vec<PositiveFinite<f32>>> {
+        let shrunk_memory = phoneme_vector.len() > SHRUNK_MEMORY_THRESHOLD_PHONEME_LENGTH;
         // `TalkDomain`と`StreamingTalkDomain`の両方がある場合、`TalkDomain`を優先
         if self.contains_domain::<TalkDomain>(style_id) {
             let (model_id, inner_voice_id) = self.ids_for::<TalkDomain>(style_id)?;
@@ -1191,6 +1196,7 @@ impl<R: InferenceRuntime> Status<R> {
                         phoneme_list: phoneme_vector,
                         speaker_id: ndarray::arr1(&[inner_voice_id.raw_id().into()]),
                     },
+                    shrunk_memory,
                     A::LIGHT_INFERENCE_CANCELLABLE,
                 )
                 .await?;
@@ -1210,6 +1216,7 @@ impl<R: InferenceRuntime> Status<R> {
                     phoneme_list: phoneme_vector,
                     speaker_id: ndarray::arr1(&[inner_voice_id.raw_id().into()]),
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1235,6 +1242,7 @@ impl<R: InferenceRuntime> Status<R> {
         end_accent_phrase_vector: ndarray::Array1<i64>,
         style_id: StyleId,
     ) -> Result<Vec<NonNaNFinite<f32>>> {
+        let shrunk_memory = length > SHRUNK_MEMORY_THRESHOLD_PHONEME_LENGTH;
         // `TalkDomain`と`StreamingTalkDomain`の両方がある場合、`TalkDomain`を優先
         if self.contains_domain::<TalkDomain>(style_id) {
             let (model_id, inner_voice_id) = self.ids_for::<TalkDomain>(style_id)?;
@@ -1251,6 +1259,7 @@ impl<R: InferenceRuntime> Status<R> {
                         end_accent_phrase_list: end_accent_phrase_vector,
                         speaker_id: ndarray::arr1(&[inner_voice_id.raw_id().into()]),
                     },
+                    shrunk_memory,
                     A::LIGHT_INFERENCE_CANCELLABLE,
                 )
                 .await?;
@@ -1273,6 +1282,7 @@ impl<R: InferenceRuntime> Status<R> {
                     end_accent_phrase_list: end_accent_phrase_vector,
                     speaker_id: ndarray::arr1(&[inner_voice_id.raw_id().into()]),
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1316,6 +1326,7 @@ impl<R: InferenceRuntime> Status<R> {
                     phoneme: phoneme_with_padding,
                     speaker_id: ndarray::arr1(&[inner_voice_id.raw_id().into()]),
                 },
+                length_with_padding > SHRUNK_MEMORY_THRESHOLD_TALK_FRAME_LENGTH,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1373,10 +1384,12 @@ impl<R: InferenceRuntime> Status<R> {
         style_id: StyleId,
     ) -> Result<ndarray::Array1<f32>> {
         let (model_id, _inner_voice_id) = self.ids_for::<StreamingTalkDomain>(style_id)?;
+        let shrunk_memory = spec.nrows() > SHRUNK_MEMORY_THRESHOLD_TALK_FRAME_LENGTH;
         let RenderAudioSegmentOutput { wave } = self
             .run_session::<A, _>(
                 model_id,
                 RenderAudioSegmentInput { spec },
+                shrunk_memory,
                 A::DEFAULT_HEAVY_INFERENCE_CANCELLABLE, // TODO: 外部から指定可能にする
             )
             .await?;
@@ -1411,6 +1424,7 @@ impl<R: InferenceRuntime> Status<R> {
                         phoneme: phoneme_with_padding,
                         speaker_id: ndarray::arr1(&[inner_voice_id.raw_id().into()]),
                     },
+                    length_with_padding > SHRUNK_MEMORY_THRESHOLD_TALK_FRAME_LENGTH,
                     cancellable,
                 )
                 .await?;
@@ -1444,6 +1458,7 @@ impl<R: InferenceRuntime> Status<R> {
         style_id: StyleId,
     ) -> Result<ndarray::Array1<i64>> {
         let (model_id, inner_voice_id) = self.ids_for::<SingingTeacherDomain>(style_id)?;
+        let shrunk_memory = note_duration.sum() > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH as i64;
 
         let PredictSingConsonantLengthOutput { consonant_lengths } = self
             .run_session::<A, _>(
@@ -1454,6 +1469,7 @@ impl<R: InferenceRuntime> Status<R> {
                     note_durations: note_duration.into_one_row(),
                     speaker_id: ndarray::array![inner_voice_id.raw_id().into()],
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1468,6 +1484,7 @@ impl<R: InferenceRuntime> Status<R> {
         style_id: StyleId,
     ) -> Result<ndarray::Array1<f32>> {
         let (model_id, inner_voice_id) = self.ids_for::<SingingTeacherDomain>(style_id)?;
+        let shrunk_memory = phoneme.len() > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
 
         let PredictSingF0Output { f0s } = self
             .run_session::<A, _>(
@@ -1477,6 +1494,7 @@ impl<R: InferenceRuntime> Status<R> {
                     notes: note.into_one_row(),
                     speaker_id: ndarray::array![inner_voice_id.raw_id().into()],
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1492,6 +1510,7 @@ impl<R: InferenceRuntime> Status<R> {
         style_id: StyleId,
     ) -> Result<ndarray::Array1<f32>> {
         let (model_id, inner_voice_id) = self.ids_for::<SingingTeacherDomain>(style_id)?;
+        let shrunk_memory = phoneme.len() > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
 
         let PredictSingVolumeOutput { volumes } = self
             .run_session::<A, _>(
@@ -1502,6 +1521,7 @@ impl<R: InferenceRuntime> Status<R> {
                     frame_f0s: f0.into_one_row(),
                     speaker_id: ndarray::array![inner_voice_id.raw_id().into()],
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1518,6 +1538,7 @@ impl<R: InferenceRuntime> Status<R> {
         cancellable: A::Cancellable,
     ) -> Result<ndarray::Array1<f32>> {
         let (model_id, inner_voice_id) = self.ids_for::<FrameDecodeDomain>(style_id)?;
+        let shrunk_memory = phoneme.len() > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
 
         let SfDecodeOutput { wav } = self
             .run_session::<A, _>(
@@ -1528,6 +1549,7 @@ impl<R: InferenceRuntime> Status<R> {
                     frame_volumes: volume.into_one_row(),
                     speaker_id: ndarray::array![inner_voice_id.raw_id().into()],
                 },
+                shrunk_memory,
                 cancellable,
             )
             .await?;
