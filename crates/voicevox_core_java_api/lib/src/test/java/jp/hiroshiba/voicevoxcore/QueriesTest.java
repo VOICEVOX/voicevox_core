@@ -20,6 +20,7 @@ class QueriesTest extends TestUtils {
         new FrameAudioQuery(
             new float[] {},
             new float[] {},
+            new float[] {},
             Arrays.asList(
                 new FramePhoneme("pau", 0, null),
                 new FramePhoneme("d", 0, null),
@@ -40,6 +41,7 @@ class QueriesTest extends TestUtils {
                 new Score(
                     Arrays.asList(new Note(null, null, "", 0), new Note(null, (byte) 0, "ア", 0))),
                 new FrameAudioQuery(
+                    new float[] {},
                     new float[] {},
                     new float[] {},
                     Arrays.asList(new FramePhoneme("pau", 0, null), new FramePhoneme("i", 0, null)),

@@ -91,6 +91,8 @@ pub(crate) struct PredictSingVolumeInput {
     pub(crate) frame_f0s: Array2<f32>,
     pub(crate) speaker_id: Array1<i64>,
     pub(crate) initial_noises: Array2<f32>,
+    // TODO: 順番は後で決める
+    pub(crate) frame_breathiness: Array2<f32>,
 }
 
 #[derive(InferenceOutputSignature)]

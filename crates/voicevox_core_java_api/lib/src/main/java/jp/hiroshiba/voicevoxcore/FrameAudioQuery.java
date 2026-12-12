@@ -34,6 +34,9 @@ public final class FrameAudioQuery {
   /** フレームごとの音量。 */
   @Expose @Nonnull public float[] volume;
 
+  /** フレームごとの息っぽさ。生成時は各フレームが0.0になる。 */
+  @Expose @Nonnull public float[] breathiness;
+
   /** 音素のリスト。 */
   @Expose @Nonnull public List<FramePhoneme> phonemes;
 
@@ -58,12 +61,14 @@ public final class FrameAudioQuery {
   public FrameAudioQuery(
       @Nonnull float[] f0,
       @Nonnull float[] volume,
+      @Nonnull float[] breathiness,
       @Nonnull List<FramePhoneme> phonemes,
       float volumeScale,
       int outputSamplingRate,
       boolean outputStereo) {
     this.f0 = f0;
     this.volume = volume;
+    this.breathiness = breathiness;
     this.phonemes = phonemes;
     this.volumeScale = volumeScale;
     this.outputSamplingRate = outputSamplingRate;
@@ -87,6 +92,7 @@ public final class FrameAudioQuery {
    *           <ul>
    *             <li>{@link #f0}の要素がNaNもしくは±infinity。
    *             <li>{@link #volume}の要素がNaNもしくは±infinity。
+   *             <li>{@link #breathiness}の要素がNaNもしくは±infinity。
    *             <li>{@link #volumeScale}がNaNもしくは±infinity。
    *           </ul>
    *       <li><a

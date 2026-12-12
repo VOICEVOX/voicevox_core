@@ -875,11 +875,13 @@ trait AsInner {
             )
             .await?;
 
+        let breathiness = vec![non_nan_finite_f32!(0.0); phonemes_by_frame.len()];
         let volumes = self
             .create_sing_frame_volume_(
                 phonemes_by_frame,
                 keys_by_frame,
                 &f0s,
+                &breathiness,
                 // TODO: change to random noise
                 ndarray::Array1::zeros(f0s.len()),
                 style_id,
@@ -889,6 +891,7 @@ trait AsInner {
         Ok(FrameAudioQuery {
             f0: f0s,
             volume: volumes,
+            breathiness,
             phonemes: frame_phonemes,
             volume_scale: positive_finite_f32!(1.),
             output_sampling_rate: Default::default(),
@@ -1016,6 +1019,7 @@ trait AsInner {
             phonemes_by_frame,
             keys_by_frame,
             &frame_audio_query.f0,
+            &frame_audio_query.breathiness,
             ndarray::arr1(initial_noises),
             style_id,
         )
@@ -1039,9 +1043,22 @@ trait AsInner {
         phonemes_by_frame: ndarray::Array1<i64>,
         keys_by_frame: ndarray::Array1<i64>,
         f0s: &[PositiveFinite<f32>],
+        breathiness: &[NonNaNFinite<f32>],
         initial_noises: ndarray::Array1<f32>,
         style_id: StyleId,
     ) -> Result<Vec<NonNaNFinite<f32>>> {
+        let expected = phonemes_by_frame.len();
+        let actual = breathiness.len();
+        if actual != expected {
+            return Err(ErrorRepr::RunModel {
+                note: None,
+                source: anyhow!(
+                    "length of `breathiness` should equal the total frame length: expected {expected}, got {actual}"
+                ),
+            }
+            .into());
+        }
+
         if phonemes_by_frame.is_empty() && keys_by_frame.is_empty() && f0s.is_empty() {
             // 一貫性の観点から、推論を行わない場合でも`StyleNotFound`エラーが出るようにする。
             self.status().ids_for::<SingingTeacherDomain>(style_id)?;
@@ -1051,10 +1068,18 @@ trait AsInner {
         // TODO: typed_floatsにissueかPRを出しに行き、スライス変換かbytemuck対応を入れてもらう
 
         let f0s = f0s.iter().copied().map(Into::into).collect();
+        let frame_breathiness = breathiness.iter().copied().map(Into::into).collect();
 
         let volumes = self
             .status()
-            .predict_sing_volume::<Self::Async>(phonemes_by_frame, keys_by_frame, f0s, initial_noises, style_id)
+            .predict_sing_volume::<Self::Async>(
+                phonemes_by_frame,
+                keys_by_frame,
+                f0s,
+                frame_breathiness,
+                initial_noises,
+                style_id,
+            )
             .await?;
 
         ensure_non_nan_finite(&volumes.into_vec(), |invalid| {
@@ -1077,9 +1102,14 @@ trait AsInner {
             frame_phonemes,
             f0s,
             volumes,
+            frame_breathiness,
         } = frame_audio_query.into();
 
-        let wave = &if frame_phonemes.is_empty() && f0s.is_empty() && volumes.is_empty() {
+        let wave = &if frame_phonemes.is_empty()
+            && f0s.is_empty()
+            && volumes.is_empty()
+            && frame_breathiness.is_empty()
+        {
             // 一貫性の観点から、推論を行わない場合でも`StyleNotFound`エラーが出るようにする。
             self.status().ids_for::<SingingTeacherDomain>(style_id)?;
             vec![]
@@ -1089,6 +1119,7 @@ trait AsInner {
                     frame_phonemes,
                     f0s,
                     volumes,
+                    frame_breathiness,
                     style_id,
                     options.cancellable,
                 )
@@ -1579,6 +1610,7 @@ impl<R: InferenceRuntime> Status<R> {
         phoneme: ndarray::Array1<i64>,
         note: ndarray::Array1<i64>,
         f0: ndarray::Array1<f32>,
+        frame_breathiness: ndarray::Array1<f32>,
         initial_noises: ndarray::Array1<f32>,
         style_id: StyleId,
     ) -> Result<ndarray::Array1<f32>> {
@@ -1593,6 +1625,7 @@ impl<R: InferenceRuntime> Status<R> {
                     frame_f0s: f0.into_one_row(),
                     speaker_id: ndarray::array![inner_voice_id.raw_id().into()],
                     initial_noises: initial_noises.into_one_row(),
+                    frame_breathiness: frame_breathiness.into_one_row(),
                 },
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
@@ -1606,9 +1639,22 @@ impl<R: InferenceRuntime> Status<R> {
         phoneme: ndarray::Array1<i64>,
         f0: ndarray::Array1<f32>,
         volume: ndarray::Array1<f32>,
+        frame_breathiness: ndarray::Array1<f32>,
         style_id: StyleId,
         cancellable: A::Cancellable,
     ) -> Result<ndarray::Array1<f32>> {
+        let expected = phoneme.len();
+        let actual = frame_breathiness.len();
+        if actual != expected {
+            return Err(ErrorRepr::RunModel {
+                note: None,
+                source: anyhow!(
+                    "length of `breathiness` should equal the total frame length: expected {expected}, got {actual}"
+                ),
+            }
+            .into());
+        }
+
         let (model_id, inner_voice_id) = self.ids_for::<FrameDecodeDomain>(style_id)?;
 
         let SfDecodeOutput { wav } = self
@@ -1619,6 +1665,7 @@ impl<R: InferenceRuntime> Status<R> {
                     frame_f0s: f0.into_one_row(),
                     frame_volumes: volume.into_one_row(),
                     speaker_id: ndarray::array![inner_voice_id.raw_id().into()],
+                    frame_breathiness: frame_breathiness.into_one_row(),
                 },
                 cancellable,
             )
@@ -2933,12 +2980,20 @@ pub(crate) mod blocking {
             phoneme: ndarray::Array1<i64>,
             note: ndarray::Array1<i64>,
             f0: ndarray::Array1<f32>,
+            frame_breathiness: ndarray::Array1<f32>,
             initial_noises: ndarray::Array1<f32>,
             style_id: StyleId,
         ) -> crate::Result<ndarray::Array1<f32>> {
             self.0
                 .status
-                .predict_sing_volume::<SingleTasked>(phoneme, note, f0, initial_noises, style_id)
+                .predict_sing_volume::<SingleTasked>(
+                    phoneme,
+                    note,
+                    f0,
+                    frame_breathiness,
+                    initial_noises,
+                    style_id,
+                )
                 .block_on()
         }
 
@@ -2947,11 +3002,12 @@ pub(crate) mod blocking {
             phoneme: ndarray::Array1<i64>,
             f0: ndarray::Array1<f32>,
             volume: ndarray::Array1<f32>,
+            frame_breathiness: ndarray::Array1<f32>,
             style_id: StyleId,
         ) -> crate::Result<ndarray::Array1<f32>> {
             self.0
                 .status
-                .sf_decode::<SingleTasked>(phoneme, f0, volume, style_id, ())
+                .sf_decode::<SingleTasked>(phoneme, f0, volume, frame_breathiness, style_id, ())
                 .block_on()
         }
     }
@@ -4469,7 +4525,7 @@ mod tests {
         engine::{WAV_PREFIX_LEN, talk::Mora},
         frame::WAVE_SAMPLES_PER_FRAME,
         macros::tests::assert_debug_fmt_eq,
-        numerics::non_zero,
+        numerics::{non_nan_finite_f32, non_zero},
         wav_from_s16le,
     };
     use ::test_util::OPEN_JTALK_DIC_DIR;
@@ -4724,7 +4780,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
-    #[ignore = "sample.vvm fixture does not provide initial_noises inputs yet"]
+    #[ignore = "sample.vvm fixture does not provide initial_noises or frame_breathiness inputs yet"]
     async fn predict_sing_volume_works() {
         let syntesizer = super::nonblocking::Synthesizer::builder(
             crate::nonblocking::Onnxruntime::from_test_util_data()
@@ -4754,6 +4810,7 @@ mod tests {
                 note_vector,
                 f0_vector,
                 ndarray::Array1::zeros(phoneme_vector.len()),
+                ndarray::Array1::zeros(phoneme_vector.len()),
                 sing_teacher_style_id,
             )
             .await;
@@ -4764,6 +4821,7 @@ mod tests {
 
     #[rstest]
     #[tokio::test]
+    #[ignore = "sample.vvm fixture does not provide the frame_breathiness input yet"]
     async fn sf_decode_works() {
         let syntesizer = super::nonblocking::Synthesizer::builder(
             crate::nonblocking::Onnxruntime::from_test_util_data()
@@ -4813,6 +4871,7 @@ mod tests {
                 ndarray::arr1(&phoneme),
                 ndarray::arr1(&f0),
                 ndarray::arr1(&volume),
+                ndarray::Array1::zeros(F0_LENGTH),
                 sf_decode_style_id,
                 DEFAULT_HEAVY_INFERENCE_CANCELLABLE,
             )
@@ -5226,7 +5285,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "sample.vvm fixture does not provide initial_noises inputs yet"]
+    #[ignore = "sample.vvm fixture does not provide initial_noises or frame_breathiness inputs yet"]
     async fn create_sing_methods_works() {
         let synthesizer = super::nonblocking::Synthesizer::builder(
             crate::nonblocking::Onnxruntime::from_test_util_data()
@@ -5263,6 +5322,10 @@ mod tests {
 
         assert_eq!(24000, frame_audio_query.output_sampling_rate.get().get());
         assert!(!frame_audio_query.output_stereo);
+        assert_eq!(
+            frame_audio_query.breathiness,
+            vec![non_nan_finite_f32!(0.0); num_total_frames]
+        );
 
         assert_eq!(
             ["pau", "d", "o", "r", "e", "m", "i", "pau"],

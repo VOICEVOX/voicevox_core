@@ -46,4 +46,4 @@ def frame_phoneme(phoneme: str) -> FramePhoneme:
 
 
 def frame_audio_query(phonemes: list[FramePhoneme]) -> FrameAudioQuery:
-    return FrameAudioQuery([], [], phonemes, 1.0, 24000, False)
+    return FrameAudioQuery([], [], [], phonemes, 1.0, 24000, False)

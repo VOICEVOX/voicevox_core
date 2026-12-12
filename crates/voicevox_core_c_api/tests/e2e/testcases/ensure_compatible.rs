@@ -133,6 +133,7 @@ impl assert_cdylib::TestCase for TestCase {
                 cr#"{
   "f0": [],
   "volume": [],
+  "breathiness": [],
   "phonemes": [
     { "phoneme": "pau", "frame_length": 0 },
     { "phoneme": "d", "frame_length": 0 },
@@ -165,6 +166,7 @@ impl assert_cdylib::TestCase for TestCase {
                 cr#"{
   "f0": [],
   "volume": [],
+  "breathiness": [],
   "phonemes": [
     { "phoneme": "pau", "frame_length": 0 },
     { "phoneme": "i", "frame_length": 0 }

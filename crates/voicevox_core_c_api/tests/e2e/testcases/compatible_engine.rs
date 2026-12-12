@@ -134,6 +134,7 @@ impl assert_cdylib::TestCase for TestCase {
             let phoneme = [0, 37, 14, 35, 6, 37, 30, 0];
             let note = [0, 30, 30, 40, 40, 50, 50, 0];
             let mut f0 = [0.0, 5.905218, 5.905218, 0.0, 0.0, 5.565851, 5.565851, 0.0];
+            let mut frame_breathiness = [0.0; 8];
             let mut initial_noises = [0.0; 8];
             let mut output = [0.0; 8];
             let mut speaker_id = 6000i64;
@@ -143,6 +144,7 @@ impl assert_cdylib::TestCase for TestCase {
                     phoneme.as_ptr() as *mut i64,
                     note.as_ptr() as *mut i64,
                     f0.as_mut_ptr(),
+                    frame_breathiness.as_mut_ptr(),
                     initial_noises.as_mut_ptr(),
                     &mut speaker_id,
                     output.as_mut_ptr(),

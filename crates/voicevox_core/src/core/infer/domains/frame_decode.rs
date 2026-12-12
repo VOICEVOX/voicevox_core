@@ -45,6 +45,8 @@ pub(crate) struct SfDecodeInput {
     pub(crate) frame_f0s: Array2<f32>,
     pub(crate) frame_volumes: Array2<f32>,
     pub(crate) speaker_id: Array1<i64>,
+    // TODO: 順番は後で決める
+    pub(crate) frame_breathiness: Array2<f32>,
 }
 
 #[derive(InferenceOutputSignature)]

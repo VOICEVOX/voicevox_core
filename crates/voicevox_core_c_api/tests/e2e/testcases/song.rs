@@ -159,6 +159,7 @@ impl assert_cdylib::TestCase for TestCase {
                 .to_str()
                 .unwrap(),
         )?;
+        std::assert_eq!(frame_audio_query.breathiness, vec![0.0; NUM_TOTAL_FRAMES]);
 
         std::assert_eq!(
             ["pau", "d", "o", "r", "e", "m", "i", "pau"],
@@ -343,6 +344,7 @@ impl assert_cdylib::TestCase for TestCase {
         struct FrameAudioQuery {
             f0: Vec<serde_json::Value>,
             volume: Vec<serde_json::Value>,
+            breathiness: Vec<f32>,
             phonemes: Vec<FramePhoneme>,
             output_sampling_rate: u32,
             output_stereo: bool,

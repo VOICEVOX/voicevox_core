@@ -608,6 +608,7 @@ pub unsafe extern "C" fn predict_sing_f0_forward(
 /// - `phoneme`はRustの`&[i64; length as usize]`として解釈できなければならない。
 /// - `note`はRustの`&[i64; length as usize]`として解釈できなければならない。
 /// - `f0`はRustの`&[f32; length as usize]`として解釈できなければならない。
+/// - `frame_breathiness`はRustの`&[f32; length as usize]`として解釈できなければならない。
 /// - `initial_noises`はRustの`&[f32; length as usize]`として解釈できなければならない。
 /// - `speaker_id`はRustの`&[i64; 1]`として解釈できなければならない。
 /// - `output`はRustの`&mut [MaybeUninit<f32>; length as usize]`として解釈できなければならない。
@@ -617,6 +618,7 @@ pub unsafe extern "C" fn predict_sing_volume_forward(
     phoneme: *mut i64,
     note: *mut i64,
     f0: *mut f32,
+    frame_breathiness: *mut f32,
     initial_noises: *mut f32,
     speaker_id: *mut i64,
     output: *mut f32,
@@ -625,6 +627,7 @@ pub unsafe extern "C" fn predict_sing_volume_forward(
     assert_aligned(phoneme);
     assert_aligned(note);
     assert_aligned(f0);
+    assert_aligned(frame_breathiness);
     assert_aligned(initial_noises);
     assert_aligned(speaker_id);
     assert_aligned(output);
@@ -635,6 +638,7 @@ pub unsafe extern "C" fn predict_sing_volume_forward(
         unsafe { ndarray::ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
         unsafe { ndarray::ArrayView::from_shape_ptr([length], note) }.to_owned(),
         unsafe { ndarray::ArrayView::from_shape_ptr([length], f0) }.to_owned(),
+        unsafe { ndarray::ArrayView::from_shape_ptr([length], frame_breathiness) }.to_owned(),
         unsafe { ndarray::ArrayView::from_shape_ptr([length], initial_noises) }.to_owned(),
         StyleId::new(unsafe { *speaker_id as u32 }),
     );
@@ -665,14 +669,16 @@ pub unsafe extern "C" fn predict_sing_volume_forward(
 /// - `phoneme`はRustの`&[i64; length as usize]`として解釈できなければならない。
 /// - `f0`はRustの`&[f32; length as usize]`として解釈できなければならない。
 /// - `volume`はRustの`&[f32; length as usize]`として解釈できなければならない。
+/// - `frame_breathiness`はRustの`&[f32; length as usize]`として解釈できなければならない。
 /// - `speaker_id`はRustの`&[i64; 1]`として解釈できなければならない。
-/// - `output`はRustの`&mut [MaybeUninit<f32>; length as usize]`として解釈できなければならない。
+/// - `output`はRustの`&mut [MaybeUninit<f32>; length as usize * WAVE_SAMPLES_PER_FRAME]`として解釈できなければならない。
 #[unsafe(no_mangle)] // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 pub unsafe extern "C" fn sf_decode_forward(
     length: i64,
     phoneme: *mut i64,
     f0: *mut f32,
     volume: *mut f32,
+    frame_breathiness: *mut f32,
     speaker_id: *mut i64,
     output: *mut f32,
 ) -> bool {
@@ -680,6 +686,7 @@ pub unsafe extern "C" fn sf_decode_forward(
     assert_aligned(phoneme);
     assert_aligned(f0);
     assert_aligned(volume);
+    assert_aligned(frame_breathiness);
     assert_aligned(speaker_id);
     assert_aligned(output);
     let length = length as usize;
@@ -689,6 +696,7 @@ pub unsafe extern "C" fn sf_decode_forward(
         unsafe { ndarray::ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
         unsafe { ndarray::ArrayView::from_shape_ptr([length], f0) }.to_owned(),
         unsafe { ndarray::ArrayView::from_shape_ptr([length], volume) }.to_owned(),
+        unsafe { ndarray::ArrayView::from_shape_ptr([length], frame_breathiness) }.to_owned(),
         StyleId::new(unsafe { *speaker_id as u32 }),
     );
     match result {

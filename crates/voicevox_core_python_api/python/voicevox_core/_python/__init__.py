@@ -906,6 +906,9 @@ class FrameAudioQuery:
     volume: list[float]
     """フレームごとの音量。"""
 
+    breathiness: list[float]
+    """フレームごとの息っぽさ。生成時は各フレームが ``0.0`` になる。"""
+
     phonemes: list[FramePhoneme]
     """音素のリスト。"""
 
@@ -927,6 +930,7 @@ class FrameAudioQuery:
         - |frame-audio-query-rust-ty|_ としてデシリアライズ不可。
             - :attr:`f0` の要素がNaN、infinity、もしくは負。
             - :attr:`volume` の要素がNaNもしくは±infinity。
+            - :attr:`breathiness` の要素がNaNもしくは±infinity。
             - :attr:`volume_scale` がNaN、infinity、もしくは負。
             - :attr:`output_sampling_rate` 以下の値をとる。
                 - ``0`` 以下の値。

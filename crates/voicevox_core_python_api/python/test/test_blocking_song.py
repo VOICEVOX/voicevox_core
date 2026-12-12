@@ -35,6 +35,7 @@ def test(synthesizer: Synthesizer) -> None:
     )
     assert frame_audio_query.output_sampling_rate == 24000
     assert not frame_audio_query.output_stereo
+    assert frame_audio_query.breathiness == [0.0] * NUM_TOTAL_FRAMES
 
     phonemes = [phoneme.phoneme for phoneme in frame_audio_query.phonemes]
     assert phonemes == ["pau", "d", "o", "r", "e", "m", "i", "pau"]

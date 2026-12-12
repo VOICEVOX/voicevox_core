@@ -33,11 +33,14 @@ bool render_audio_segment(int64_t length, int64_t margin_width, int64_t feature_
                           float *audio_feature, int64_t *speaker_id, float *output);
 
 bool predict_sing_f0_forward(int64_t length, int64_t *phoneme, int64_t *note,
-                             float *initial_noises, float *base_f0s,
-                             int64_t *speaker_id, float *output);
+                             float *initial_noises, int64_t *speaker_id, float *output);
 
 bool predict_sing_volume_forward(int64_t length, int64_t *phoneme, int64_t *note,
-                                 float *f0, float *initial_noises, int64_t *speaker_id,
-                                 float *output);
+                                 float *f0, float *frame_breathiness, float *initial_noises,
+                                 int64_t *speaker_id, float *output);
+
+bool sf_decode_forward(int64_t length, int64_t *phoneme, float *f0,
+                       float *volume, float *frame_breathiness,
+                       int64_t *speaker_id, float *output);
 
 const char *last_error_message();

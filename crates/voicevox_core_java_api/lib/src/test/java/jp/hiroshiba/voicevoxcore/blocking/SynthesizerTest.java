@@ -504,6 +504,7 @@ class SynthesizerTest extends TestUtils {
 
     assertEquals(NUM_TOTAL_FRAMES, frameAudioQuery.f0.length);
     assertEquals(NUM_TOTAL_FRAMES, frameAudioQuery.volume.length);
+    assertArrayEquals(new float[Math.toIntExact(NUM_TOTAL_FRAMES)], frameAudioQuery.breathiness);
     assertEquals(
         NUM_TOTAL_FRAMES, frameAudioQuery.phonemes.stream().mapToLong(p -> p.frameLength).sum());
 

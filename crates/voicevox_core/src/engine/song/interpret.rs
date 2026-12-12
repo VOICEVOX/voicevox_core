@@ -208,6 +208,7 @@ pub(crate) struct SfDecoderFeature {
     pub(crate) frame_phonemes: Array1<i64>,
     pub(crate) f0s: Array1<f32>,
     pub(crate) volumes: Array1<f32>,
+    pub(crate) frame_breathiness: Array1<f32>,
 }
 
 impl From<&'_ FrameAudioQuery> for SfDecoderFeature {
@@ -242,6 +243,12 @@ impl From<&'_ FrameAudioQuery> for SfDecoderFeature {
                 .copied()
                 .map(Into::into)
                 .collect(),
+            frame_breathiness: frame_audio_query
+                .breathiness
+                .iter()
+                .copied()
+                .map(Into::into)
+                .collect(),
         }
     }
 }
@@ -250,7 +257,25 @@ impl From<&'_ FrameAudioQuery> for SfDecoderFeature {
 mod tests {
     use rstest::rstest;
 
-    use crate::collections::NonEmptySlice;
+    use super::SfDecoderFeature;
+    use crate::{FrameAudioQuery, collections::NonEmptySlice};
+
+    #[test]
+    fn sf_decoder_feature_uses_query_breathiness() {
+        let query: FrameAudioQuery = serde_json::from_value(serde_json::json!({
+            "f0": [0.0, 0.0],
+            "volume": [0.5, 0.5],
+            "breathiness": [0.25, 0.75],
+            "phonemes": [{"phoneme": "pau", "frame_length": 2}],
+            "volumeScale": 1.0,
+            "outputSamplingRate": 24000,
+            "outputStereo": false,
+        }))
+        .unwrap();
+
+        let feature = SfDecoderFeature::from(&query);
+        assert_eq!(feature.frame_breathiness, ndarray::array![0.25, 0.75]);
+    }
 
     #[rstest]
     #[case(&[0, 0, 0], &[0, 0, 0], &[0, 0, 0])]

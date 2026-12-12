@@ -56,7 +56,10 @@ frame_audio_query = synthesizer.create_sing_frame_audio_query(
 )
 ```
 
+クエリの JSON には `breathiness` 配列が必須です。生成時はフレーム数分の `0.0` が入ります。息っぽさを変えるにはこの配列を編集し、`create_sing_frame_volume` で音量を再計算します。
+
 [`Synthesizer.frame_synthesis`]で音声合成してWAVデータを生成します。
+`frame_synthesis` はクエリの `breathiness` をデコーダーに渡します。
 `frame_synthesis`で指定できる`style_id`は、種類が`"frame_decode"`か`"sing"`であるスタイルの`id`です。
 
 ```py

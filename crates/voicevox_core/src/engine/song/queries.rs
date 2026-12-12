@@ -374,6 +374,10 @@ pub struct FrameAudioQuery {
     /// フレームごとの音量。
     pub volume: Vec<NonNaNFinite<f32>>,
 
+    /// フレームごとの息っぽさ。生成時は各フレームが`0.0`になる。
+    /// 音量の再計算では1フレームにつき1つの値を指定する。
+    pub breathiness: Vec<NonNaNFinite<f32>>,
+
     /// 音素のリスト。
     pub phonemes: Vec<FramePhoneme>,
 
@@ -813,7 +817,31 @@ mod tests {
     use itertools::iproduct;
     use rstest::rstest;
 
-    use super::key::Key;
+    use super::{FrameAudioQuery, key::Key};
+
+    #[test]
+    fn frame_audio_query_breathiness_is_required_in_json() {
+        let mut json = serde_json::json!({
+            "f0": [0.0, 0.0],
+            "volume": [0.0, 0.0],
+            "phonemes": [{"phoneme": "pau", "frame_length": 2}],
+            "volumeScale": 1.0,
+            "outputSamplingRate": 24000,
+            "outputStereo": false,
+        });
+
+        assert!(serde_json::from_value::<FrameAudioQuery>(json.clone()).is_err());
+
+        json["breathiness"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<FrameAudioQuery>(json.clone()).is_err());
+
+        json["breathiness"] = serde_json::json!([0.0, 0.5]);
+        let query: FrameAudioQuery = serde_json::from_value(json.clone()).unwrap();
+        assert_eq!(
+            serde_json::Value::from(&query)["breathiness"],
+            json["breathiness"]
+        );
+    }
 
     #[test]
     fn key_new_works() {
