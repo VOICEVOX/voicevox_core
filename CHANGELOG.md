@@ -15,6 +15,10 @@
 [#750]: https://github.com/VOICEVOX/voicevox_core/pull/750
 
 [@phenylshima]: https://github.com/phenylshima
+
+### `vvm_format_version=3`
+
+- 新形式（`vvm_format_version=3`）のVVMが読み込めるようになります ([#1499])。
 -->
 
 ### Added
@@ -25,8 +29,9 @@
 
 - `Synthesizer`が並行に動作する仕組みを変えました。これにより、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます。詳細は`Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`の説明をご覧ください ([#1505])。
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
-- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505])。
+- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505], [#1499])。
     - \[削除\] `derive-getters@0.2`
+    - \[追加\] `num-integer@0.1`: `^0.1.45`
     - \[追加\] `bytemuck@1`の`extern_crate_alloc`フィーチャ
 - \[Rust,Python\] `SynthesisStream`が元の`Synthesizer`の参照を丸ごと持たなくなります。Rust APIではシグネチャを保つために引き続きライフタイムパラメータを持ちますが、`into_static`というメソッドで`'static`にできます。これにより、`SynthesisStream`がまだ空ではない間に以下のことが可能になります ([#1505])。
     - 対象の音声モデルに対して`unload_voice_model`を行った後に、`SynthesisStream`での音声合成を続ける。以前は`StyleNotFound`エラーになっていました。
@@ -1637,6 +1642,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1480]: https://github.com/VOICEVOX/voicevox_core/pull/1480
 [#1489]: https://github.com/VOICEVOX/voicevox_core/pull/1489
 [#1491]: https://github.com/VOICEVOX/voicevox_core/pull/1491
+[#1499]: https://github.com/VOICEVOX/voicevox_core/pull/1499
 [#1505]: https://github.com/VOICEVOX/voicevox_core/pull/1505
 [#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
 

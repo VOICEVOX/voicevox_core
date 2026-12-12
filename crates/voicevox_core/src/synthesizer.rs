@@ -10,10 +10,11 @@ use futures_core::{FusedStream, Stream};
 use futures_lite::FutureExt as _;
 use futures_util::TryFutureExt as _;
 use std::{
+    cmp,
     fmt::{self, Debug},
     iter,
     marker::PhantomData,
-    num::Saturating,
+    num::{NonZero, Saturating},
     pin::Pin,
     sync::Arc,
     task::{Context, Poll, ready},
@@ -30,7 +31,7 @@ use crate::{
     collections::{NonEmptyIterator as _, NonEmptySlice, NonEmptyVec},
     core::{
         Array1ExtForPostProcess as _, Array1ExtForPreProcess as _, ArrayExt as _,
-        adjust::{MARGIN, PADDING_FRAME_LENGTH},
+        adjust::{MARGIN, PADDING_FRAME_LENGTH, estimate_actual_sampling_rate},
         devices::{self, DeviceSpec, GpuSpec},
         ensure_minimum_phoneme_length, ensure_non_nan_finite, ensure_positive_finite,
         infer::{
@@ -38,12 +39,10 @@ use crate::{
             domains::{
                 DecodeInput, DecodeOutput, FrameDecodeDomain, FrameDecodeOperation,
                 GenerateFullIntermediateInput, GenerateFullIntermediateOutput, InferenceDomainMap,
-                PredictSingConsonantLengthInput, PredictSingConsonantLengthOutput,
-                PredictSingF0Input, PredictSingF0Output, PredictSingVolumeInput,
-                PredictSingVolumeOutput, RenderAudioSegmentInput, RenderAudioSegmentOutput,
-                SfDecodeInput, SfDecodeOutput, SingingTeacherDomain, SingingTeacherOperation,
-                StreamingTalkDomain, StreamingTalkOperation, TalkDomain, TalkOperation,
-                streaming_talk, talk,
+                RenderAudioSegmentInput, RenderAudioSegmentOutput, SfDecodeInput, SfDecodeOutput,
+                SingingTeacherV1Domain, SingingTeacherV1Operation, SingingTeacherV2Domain,
+                SingingTeacherV2Operation, StreamingTalkDomain, StreamingTalkOperation, TalkDomain,
+                TalkOperation, singing_teacher_v1, singing_teacher_v2, streaming_talk, talk,
             },
         },
         pad_decoder_feature,
@@ -70,7 +69,7 @@ use crate::{
         to_s16le_pcm, wav_from_s16le,
     },
     error::ErrorRepr,
-    frame::{DEFAULT_SAMPLING_RATE, WAVE_SAMPLES_PER_FRAME},
+    frame::{DEFAULT_SAMPLING_RATE, TALK_WAVE_SAMPLES_PER_FRAME},
     future::FutureExt as _,
     numerics::positive_finite_f32,
 };
@@ -323,10 +322,15 @@ impl<T, A: AsyncExt> Inner<T, A> {
                     | StreamingTalkOperation::GenerateFullIntermediate => light_session_options,
                     StreamingTalkOperation::RenderAudioSegment => heavy_session_options,
                 },
-                singing_teacher: enum_map! {
-                    SingingTeacherOperation::PredictSingConsonantLength
-                    | SingingTeacherOperation::PredictSingF0
-                    | SingingTeacherOperation::PredictSingVolume => light_session_options,
+                singing_teacher_v1: enum_map! {
+                    SingingTeacherV1Operation::PredictSingConsonantLength
+                    | SingingTeacherV1Operation::PredictSingF0V1
+                    | SingingTeacherV1Operation::PredictSingVolumeV1 => light_session_options,
+                },
+                singing_teacher_v2: enum_map! {
+                    SingingTeacherV2Operation::PredictSingConsonantLength
+                    | SingingTeacherV2Operation::PredictSingF0V2
+                    | SingingTeacherV2Operation::PredictSingVolumeV2 => light_session_options,
                 },
                 frame_decode: enum_map! {
                     FrameDecodeOperation::SfDecode => heavy_session_options,
@@ -608,7 +612,7 @@ trait AsInner {
             note_vowels,
         } = notes.into();
 
-        let inferer = self.inferer::<SingingTeacherDomain>(style_id)?;
+        let inferer = self.inferer::<(SingingTeacherV1Domain, SingingTeacherV2Domain)>(style_id)?;
 
         let consonant_lengths = &inferer
             .predict_sing_consonant_length(note_constants, note_vowels, note_lengths)
@@ -694,7 +698,7 @@ trait AsInner {
                 .flat_map(|(p, n)| song::interpret::repeat_phoneme_code_and_key(p, n))
                 .unzip_into_array1s();
 
-        self.inferer::<SingingTeacherDomain>(style_id)?
+        self.inferer::<(SingingTeacherV1Domain, SingingTeacherV2Domain)>(style_id)?
             .create_sing_frame_f0_from_arrays(phonemes_by_frame, keys_by_frame)
             .await
     }
@@ -715,7 +719,7 @@ trait AsInner {
                 .flat_map(|(p, n)| song::interpret::repeat_phoneme_code_and_key(p, n))
                 .unzip_into_array1s();
 
-        self.inferer::<SingingTeacherDomain>(style_id)?
+        self.inferer::<(SingingTeacherV1Domain, SingingTeacherV2Domain)>(style_id)?
             .create_sing_frame_volume_from_arrays(
                 phonemes_by_frame,
                 keys_by_frame,
@@ -752,10 +756,9 @@ trait AsInner {
         // 一貫性の観点から、推論を行わない場合でも`StyleNotFound`エラーが出るようにする。
         let inferer = self.inferer::<FrameDecodeDomain>(style_id)?;
 
-        let wave = &if frame_phonemes.is_empty() && f0s.is_empty() && volumes.is_empty() {
-            vec![]
-        } else {
-            inferer
+        let frame_length = cmp::max(frame_phonemes.len(), cmp::max(f0s.len(), volumes.len()));
+        let pcm = if let Some(frame_length) = NonZero::new(frame_length) {
+            let wave = inferer
                 .sf_decode(frame_phonemes, f0s, volumes, options.cancellable)
                 .await
                 .map_err(|mut err| {
@@ -772,11 +775,18 @@ trait AsInner {
                     }
                     err
                 })?
-                .into_vec()
+                .into_vec();
+
+            let actual_sampling_rate =
+                estimate_actual_sampling_rate(wave.len(), frame_length, "sf_decode")?;
+
+            to_s16le_pcm(&wave, actual_sampling_rate, frame_audio_query.pcm_options())
+        } else {
+            vec![]
         };
 
         Ok(wav_from_s16le(
-            &to_s16le_pcm(wave, frame_audio_query.pcm_options()),
+            &pcm,
             frame_audio_query.output_sampling_rate.get().get(),
             frame_audio_query.output_stereo,
         ))
@@ -969,7 +979,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
             )
             .await?;
         Ok(wav_from_s16le(
-            &to_s16le_pcm(wave, audio_query.pcm_options()),
+            &to_s16le_pcm(wave, DEFAULT_SAMPLING_RATE, audio_query.pcm_options()),
             audio_query.output_sampling_rate.get().get(),
             audio_query.output_stereo,
         ))
@@ -1108,8 +1118,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                 let len = output.len();
                 Ok(output
                     .slice_move(ndarray::s![
-                        PADDING_FRAME_LENGTH * WAVE_SAMPLES_PER_FRAME
-                            ..len - PADDING_FRAME_LENGTH * WAVE_SAMPLES_PER_FRAME,
+                        PADDING_FRAME_LENGTH * TALK_WAVE_SAMPLES_PER_FRAME
+                            ..len - PADDING_FRAME_LENGTH * TALK_WAVE_SAMPLES_PER_FRAME,
                     ])
                     .as_standard_layout()
                     .into_owned()
@@ -1176,6 +1186,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
         Ok(to_s16le_pcm(
             wave.as_slice()
                 .expect("`trim_margin_from_wave` should just trim an array"),
+            DEFAULT_SAMPLING_RATE,
             audio.pcm_options(),
         ))
     }
@@ -1275,20 +1286,25 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
     }
 }
 
-impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain> {
+impl<A: infer::AsyncExt, R: InferenceRuntime>
+    MaybeLegacyInferer<A, R, SingingTeacherV1Domain, SingingTeacherV2Domain>
+{
     async fn create_sing_frame_f0_from_arrays(
         &self,
         phonemes_by_frame: ndarray::Array1<i64>,
         keys_by_frame: ndarray::Array1<i64>,
     ) -> Result<Vec<PositiveFinite<f32>>> {
+        let Self::Legacy(inferer) = self else {
+            unimplemented!("operations for `singing_teacher_v2` are not yet implemented");
+        };
         if phonemes_by_frame.is_empty() && keys_by_frame.is_empty() {
             return Ok(vec![]);
         }
 
         // TODO: typed_floatsにissueかPRを出しに行き、スライス変換かbytemuck対応を入れてもらう
 
-        let f0s = self
-            .predict_sing_f0(phonemes_by_frame, keys_by_frame)
+        let f0s = inferer
+            .predict_sing_f0_v1(phonemes_by_frame, keys_by_frame)
             .await?;
 
         ensure_positive_finite(&f0s.into_vec(), |invalid| {
@@ -1302,6 +1318,9 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain
         keys_by_frame: ndarray::Array1<i64>,
         f0s: &[PositiveFinite<f32>],
     ) -> Result<Vec<NonNaNFinite<f32>>> {
+        let Self::Legacy(inferer) = self else {
+            unimplemented!("operations for `singing_teacher_v2` are not yet implemented");
+        };
         if phonemes_by_frame.is_empty() && keys_by_frame.is_empty() && f0s.is_empty() {
             return Ok(vec![]);
         }
@@ -1310,8 +1329,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain
 
         let f0s = f0s.iter().copied().map(Into::into).collect();
 
-        let volumes = self
-            .predict_sing_volume(phonemes_by_frame, keys_by_frame, f0s)
+        let volumes = inferer
+            .predict_sing_volume_v1(phonemes_by_frame, keys_by_frame, f0s)
             .await?;
 
         ensure_non_nan_finite(&volumes.into_vec(), |invalid| {
@@ -1326,30 +1345,53 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain
         vowel: ndarray::Array1<i64>,
         note_duration: ndarray::Array1<i64>,
     ) -> Result<ndarray::Array1<i64>> {
-        let PredictSingConsonantLengthOutput { consonant_lengths } = self
-            .run(
-                |inner_voice_id| PredictSingConsonantLengthInput {
-                    consonants: consonant.into_one_row(),
-                    vowels: vowel.into_one_row(),
-                    note_durations: note_duration.into_one_row(),
-                    speaker_id: inner_voice_id.to_speaker_id(),
-                },
-                A::LIGHT_INFERENCE_CANCELLABLE,
-            )
-            .await?;
+        let consonant_lengths = match self {
+            Self::Legacy(inferer) => {
+                let singing_teacher_v1::PredictSingConsonantLengthOutput { consonant_lengths } =
+                    inferer
+                        .run(
+                            |inner_voice_id| singing_teacher_v1::PredictSingConsonantLengthInput {
+                                consonants: consonant.into_one_row(),
+                                vowels: vowel.into_one_row(),
+                                note_durations: note_duration.into_one_row(),
+                                speaker_id: inner_voice_id.to_speaker_id(),
+                            },
+                            A::LIGHT_INFERENCE_CANCELLABLE,
+                        )
+                        .await?;
+                consonant_lengths
+            }
+            Self::Modern(inferer) => {
+                let singing_teacher_v2::PredictSingConsonantLengthOutput { consonant_lengths } =
+                    inferer
+                        .run(
+                            |inner_voice_id| singing_teacher_v2::PredictSingConsonantLengthInput {
+                                consonants: consonant.into_one_row(),
+                                vowels: vowel.into_one_row(),
+                                note_durations: note_duration.into_one_row(),
+                                speaker_id: inner_voice_id.to_speaker_id(),
+                            },
+                            A::LIGHT_INFERENCE_CANCELLABLE,
+                        )
+                        .await?;
+                consonant_lengths
+            }
+        };
 
         consonant_lengths.squeeze_into_1d()
     }
+}
 
+impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV1Domain> {
     /// モデル`predict_sing_f0`を実行し、出力を`Array1`にsqueezeする。
-    async fn predict_sing_f0(
+    async fn predict_sing_f0_v1(
         &self,
         phoneme: ndarray::Array1<i64>,
         note: ndarray::Array1<i64>,
     ) -> Result<ndarray::Array1<f32>> {
-        let PredictSingF0Output { f0s } = self
+        let singing_teacher_v1::PredictSingF0V1Output { f0s } = self
             .run(
-                |inner_voice_id| PredictSingF0Input {
+                |inner_voice_id| singing_teacher_v1::PredictSingF0V1Input {
                     phonemes: phoneme.into_one_row(),
                     notes: note.into_one_row(),
                     speaker_id: inner_voice_id.to_speaker_id(),
@@ -1362,19 +1404,67 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain
     }
 
     /// モデル`predict_sing_volume`を実行し、出力を`Array1`にsqueezeする。
-    async fn predict_sing_volume(
+    async fn predict_sing_volume_v1(
         &self,
         phoneme: ndarray::Array1<i64>,
         note: ndarray::Array1<i64>,
         f0: ndarray::Array1<f32>,
     ) -> Result<ndarray::Array1<f32>> {
-        let PredictSingVolumeOutput { volumes } = self
+        let singing_teacher_v1::PredictSingVolumeV1Output { volumes } = self
             .run(
-                |inner_voice_id| PredictSingVolumeInput {
+                |inner_voice_id| singing_teacher_v1::PredictSingVolumeV1Input {
                     phonemes: phoneme.into_one_row(),
                     notes: note.into_one_row(),
                     frame_f0s: f0.into_one_row(),
                     speaker_id: inner_voice_id.to_speaker_id(),
+                },
+                A::LIGHT_INFERENCE_CANCELLABLE,
+            )
+            .await?;
+
+        volumes.squeeze_into_1d()
+    }
+}
+
+impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV2Domain> {
+    /// モデル`predict_sing_f0_v2`を実行し、出力を`Array1`にsqueezeする。
+    async fn predict_sing_f0_v2(
+        &self,
+        phoneme: ndarray::Array1<i64>,
+        note: ndarray::Array1<i64>,
+        initial_noise: ndarray::Array1<f32>,
+    ) -> Result<ndarray::Array1<f32>> {
+        let singing_teacher_v2::PredictSingF0V2Output { f0s } = self
+            .run(
+                |inner_voice_id| singing_teacher_v2::PredictSingF0V2Input {
+                    phonemes: phoneme.into_one_row(),
+                    notes: note.into_one_row(),
+                    speaker_id: inner_voice_id.to_speaker_id(),
+                    initial_noises: initial_noise.into_one_row(),
+                },
+                A::LIGHT_INFERENCE_CANCELLABLE,
+            )
+            .await?;
+
+        f0s.squeeze_into_1d()
+    }
+
+    /// モデル`predict_sing_volume_v2`を実行し、出力を`Array1`にsqueezeする。
+    async fn predict_sing_volume_v2(
+        &self,
+        phoneme: ndarray::Array1<i64>,
+        note: ndarray::Array1<i64>,
+        f0: ndarray::Array1<f32>,
+        initial_noise: ndarray::Array1<f32>,
+    ) -> Result<ndarray::Array1<f32>> {
+        let singing_teacher_v2::PredictSingVolumeV2Output { volumes } = self
+            .run(
+                |inner_voice_id| singing_teacher_v2::PredictSingVolumeV2Input {
+                    phonemes: phoneme.into_one_row(),
+                    notes: note.into_one_row(),
+                    frame_f0s: f0.into_one_row(),
+                    speaker_id: inner_voice_id.to_speaker_id(),
+                    initial_noises: initial_noise.into_one_row(),
                 },
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
@@ -1493,7 +1583,7 @@ impl<'a, A: AsyncExt> SynthesisStreamInner<'a, A> {
             .await?;
         let full_frames = audio_feature.len();
         let render_frames = full_frames - offset_frames;
-        let render_wave_length = render_frames * WAVE_SAMPLES_PER_FRAME;
+        let render_wave_length = render_frames * TALK_WAVE_SAMPLES_PER_FRAME;
         let output_sampling_rate = audio_query.output_sampling_rate.get().get();
         let output_stereo = audio_query.output_stereo;
         let num_channels: u16 = if output_stereo { 2 } else { 1 };
@@ -1704,7 +1794,8 @@ pub(crate) mod blocking {
         assert::assert_send_sync,
         asyncs::SingleTasked,
         core::infer::domains::{
-            FrameDecodeDomain, SingingTeacherDomain, StreamingTalkDomain, TalkDomain,
+            FrameDecodeDomain, SingingTeacherV1Domain, SingingTeacherV2Domain, StreamingTalkDomain,
+            TalkDomain,
         },
         dim::AUDIO_FEATURE_BINS,
         future::FutureExt as _,
@@ -2730,33 +2821,35 @@ pub(crate) mod blocking {
             style_id: StyleId,
         ) -> crate::Result<ndarray::Array1<i64>> {
             self.0
-                .inferer::<SingingTeacherDomain>(style_id)?
+                .inferer::<(SingingTeacherV1Domain, SingingTeacherV2Domain)>(style_id)?
                 .predict_sing_consonant_length(consonant, vowel, note_duration)
                 .block_on()
         }
 
-        pub fn predict_sing_f0(
+        pub fn predict_sing_f0_v2(
             &self,
             phoneme: ndarray::Array1<i64>,
             note: ndarray::Array1<i64>,
+            initial_noise: ndarray::Array1<f32>,
             style_id: StyleId,
         ) -> crate::Result<ndarray::Array1<f32>> {
             self.0
-                .inferer::<SingingTeacherDomain>(style_id)?
-                .predict_sing_f0(phoneme, note)
+                .inferer::<SingingTeacherV2Domain>(style_id)?
+                .predict_sing_f0_v2(phoneme, note, initial_noise)
                 .block_on()
         }
 
-        pub fn predict_sing_volume(
+        pub fn predict_sing_volume_v2(
             &self,
             phoneme: ndarray::Array1<i64>,
             note: ndarray::Array1<i64>,
             f0: ndarray::Array1<f32>,
+            initial_noise: ndarray::Array1<f32>,
             style_id: StyleId,
         ) -> crate::Result<ndarray::Array1<f32>> {
             self.0
-                .inferer::<SingingTeacherDomain>(style_id)?
-                .predict_sing_volume(phoneme, note, f0)
+                .inferer::<SingingTeacherV2Domain>(style_id)?
+                .predict_sing_volume_v2(phoneme, note, f0, initial_noise)
                 .block_on()
         }
 
@@ -4268,12 +4361,13 @@ mod tests {
     use crate::{
         AccentPhrase, FramePhoneme, Note, NoteId, Result, Score, StyleId,
         core::infer::domains::{
-            FrameDecodeDomain, SingingTeacherDomain, StreamingTalkDomain, TalkDomain,
+            FrameDecodeDomain, SingingTeacherV1Domain, StreamingTalkDomain, TalkDomain,
         },
         engine::{WAV_PREFIX_LEN, talk::Mora},
-        frame::WAVE_SAMPLES_PER_FRAME,
+        frame::TALK_WAVE_SAMPLES_PER_FRAME,
         macros::tests::assert_debug_fmt_eq,
         numerics::non_zero,
+        test_util::EXPECTED_SONG_WAVE_SAMPLES_PER_FRAME,
         wav_from_s16le,
     };
     use ::test_util::OPEN_JTALK_DIC_DIR;
@@ -4486,7 +4580,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(output.len(), F0_LENGTH * WAVE_SAMPLES_PER_FRAME);
+        assert_eq!(output.len(), F0_LENGTH * TALK_WAVE_SAMPLES_PER_FRAME);
     }
 
     #[rstest]
@@ -4513,9 +4607,9 @@ mod tests {
         let sing_teacher_style_id = StyleId::new(6000);
         let output = syntesizer
             .0
-            .inferer::<SingingTeacherDomain>(sing_teacher_style_id)
+            .inferer::<SingingTeacherV1Domain>(sing_teacher_style_id)
             .unwrap()
-            .predict_sing_f0(phoneme_vector.clone(), note_vector)
+            .predict_sing_f0_v1(phoneme_vector.clone(), note_vector)
             .await
             .unwrap();
 
@@ -4547,9 +4641,9 @@ mod tests {
         let sing_teacher_style_id = StyleId::new(6000);
         let output = syntesizer
             .0
-            .inferer::<SingingTeacherDomain>(sing_teacher_style_id)
+            .inferer::<SingingTeacherV1Domain>(sing_teacher_style_id)
             .unwrap()
-            .predict_sing_volume(phoneme_vector.clone(), note_vector, f0_vector)
+            .predict_sing_volume_v1(phoneme_vector.clone(), note_vector, f0_vector)
             .await
             .unwrap();
 
@@ -4613,7 +4707,10 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(output.len(), F0_LENGTH * WAVE_SAMPLES_PER_FRAME);
+        assert_eq!(
+            output.len(),
+            F0_LENGTH * EXPECTED_SONG_WAVE_SAMPLES_PER_FRAME
+        );
     }
 
     type TextConsonantVowelData = [(
@@ -5159,8 +5256,9 @@ mod tests {
                 fact: None,
                 ds64_sample_count: None,
                 data_offset: WAV_PREFIX_LEN as _,
-                data_length: (num_total_frames * WAVE_SAMPLES_PER_FRAME * mem::size_of::<i16>())
-                    as _,
+                data_length: (num_total_frames
+                    * EXPECTED_SONG_WAVE_SAMPLES_PER_FRAME
+                    * mem::size_of::<i16>()) as _,
                 chunks_before: vec![],
                 chunks_after: vec![],
             },
@@ -5170,6 +5268,26 @@ mod tests {
             wav_params.data_offset + wav_params.data_length,
             wav.len() as u64,
         );
+
+        let empty_query = crate::FrameAudioQuery {
+            phonemes: vec![],
+            f0: vec![],
+            volume: vec![],
+            ..frame_audio_query
+        };
+        let wav = synthesizer
+            .frame_synthesis(&empty_query, 3000.into())
+            .perform()
+            .await
+            .unwrap();
+        assert_eq!(wav, wav_from_s16le(&[], 24000, false));
+
+        let err = synthesizer
+            .frame_synthesis(&empty_query, 6000.into())
+            .perform()
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), crate::ErrorKind::StyleNotFound);
 
         fn note(id: &str, key: Option<u8>, frame_length: u32, lyric: &str) -> Note {
             Note {
