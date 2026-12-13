@@ -25,7 +25,7 @@ pub(crate) fn ensure_non_nan_finite(
     xs.iter()
         .copied()
         .map(TryInto::try_into)
-        .collect::<std::result::Result<_, _>>()
+        .collect::<Result<_, _>>()
         .map_err(|_| {
             let invalid = &chain!(
                 xs.iter().copied().any(f32::is_nan).then_some("NaN"),
@@ -56,7 +56,7 @@ pub(crate) fn ensure_positive_finite(
     xs.iter()
         .copied()
         .map(TryInto::try_into)
-        .collect::<std::result::Result<_, _>>()
+        .collect::<Result<_, _>>()
         .map_err(|_| {
             let invalid = &chain!(
                 xs.iter().copied().any(f32::is_nan).then_some("NaN"),
