@@ -81,9 +81,7 @@ pub(crate) fn ensure_positive_finite(
 /// # Panics
 ///
 /// `internal_state.nrows()`が`2 * WAVE_SAMPLES_PER_FRAME * MARGIN`より小さいならパニックする。
-pub(crate) fn trim_margin_from_wave(
-    wave_with_margin: ndarray::Array1<f32>,
-) -> ndarray::Array1<f32> {
+pub(crate) fn trim_margin_from_wave(wave_with_margin: Array1<f32>) -> Array1<f32> {
     let len = wave_with_margin.len();
     if len < 2 * WAVE_SAMPLES_PER_FRAME * MARGIN {
         panic!("too short: {len}");

@@ -9,6 +9,7 @@ use enum_map::enum_map;
 use futures_core::{FusedStream, Stream};
 use futures_lite::FutureExt as _;
 use futures_util::TryFutureExt as _;
+use ndarray::{Array1, Array2};
 use std::{
     fmt::{self, Debug},
     iter,
@@ -978,7 +979,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
     /// モデル`predict_duration`を実行して、出力をチェックする。
     async fn predict_duration(
         &self,
-        phoneme_vector: ndarray::Array1<i64>,
+        phoneme_vector: Array1<i64>,
     ) -> crate::Result<Vec<PositiveFinite<f32>>> {
         // `TalkDomain`と`StreamingTalkDomain`の両方がある場合、`TalkDomain`を優先
         let output = match self {
@@ -1023,12 +1024,12 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
     async fn predict_intonation(
         &self,
         length: usize,
-        vowel_phoneme_vector: ndarray::Array1<i64>,
-        consonant_phoneme_vector: ndarray::Array1<i64>,
-        start_accent_vector: ndarray::Array1<i64>,
-        end_accent_vector: ndarray::Array1<i64>,
-        start_accent_phrase_vector: ndarray::Array1<i64>,
-        end_accent_phrase_vector: ndarray::Array1<i64>,
+        vowel_phoneme_vector: Array1<i64>,
+        consonant_phoneme_vector: Array1<i64>,
+        start_accent_vector: Array1<i64>,
+        end_accent_vector: Array1<i64>,
+        start_accent_phrase_vector: Array1<i64>,
+        end_accent_phrase_vector: Array1<i64>,
     ) -> crate::Result<Vec<NonNaNFinite<f32>>> {
         let output = match self {
             Self::Legacy(inferer) => {
@@ -1080,8 +1081,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         &self,
         length: usize,
         phoneme_size: usize,
-        f0: ndarray::Array1<f32>,
-        phoneme_vector: ndarray::Array1<f32>,
+        f0: Array1<f32>,
+        phoneme_vector: Array1<f32>,
         cancellable: A::Cancellable,
     ) -> crate::Result<Vec<f32>> {
         match self {
@@ -1187,8 +1188,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
         &self,
         length: usize,
         phoneme_size: usize,
-        f0: ndarray::Array1<f32>,
-        phoneme_vector: ndarray::Array1<f32>,
+        f0: Array1<f32>,
+        phoneme_vector: Array1<f32>,
     ) -> crate::Result<Box<[[f32; AUDIO_FEATURE_BINS]]>> {
         let (length_with_padding, f0_with_padding, phoneme_with_padding) = pad_decoder_feature(
             f0,
@@ -1261,10 +1262,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
     }
 
     /// モデル`render_audio_segment`を実行する。
-    async fn render_audio_segment(
-        &self,
-        spec: ndarray::Array2<f32>,
-    ) -> crate::Result<ndarray::Array1<f32>> {
+    async fn render_audio_segment(&self, spec: Array2<f32>) -> crate::Result<Array1<f32>> {
         let RenderAudioSegmentOutput { wave } = self
             .run(
                 |_| RenderAudioSegmentInput { spec },
@@ -1278,8 +1276,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
 impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain> {
     async fn create_sing_frame_f0_from_arrays(
         &self,
-        phonemes_by_frame: ndarray::Array1<i64>,
-        keys_by_frame: ndarray::Array1<i64>,
+        phonemes_by_frame: Array1<i64>,
+        keys_by_frame: Array1<i64>,
     ) -> crate::Result<Vec<PositiveFinite<f32>>> {
         if phonemes_by_frame.is_empty() && keys_by_frame.is_empty() {
             return Ok(vec![]);
@@ -1298,8 +1296,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain
 
     async fn create_sing_frame_volume_from_arrays(
         &self,
-        phonemes_by_frame: ndarray::Array1<i64>,
-        keys_by_frame: ndarray::Array1<i64>,
+        phonemes_by_frame: Array1<i64>,
+        keys_by_frame: Array1<i64>,
         f0s: &[PositiveFinite<f32>],
     ) -> crate::Result<Vec<NonNaNFinite<f32>>> {
         if phonemes_by_frame.is_empty() && keys_by_frame.is_empty() && f0s.is_empty() {
@@ -1322,10 +1320,10 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain
     /// モデル`predict_sing_consonant_length`を実行し、出力を`Array1`にsqueezeする。
     async fn predict_sing_consonant_length(
         &self,
-        consonant: ndarray::Array1<i64>,
-        vowel: ndarray::Array1<i64>,
-        note_duration: ndarray::Array1<i64>,
-    ) -> crate::Result<ndarray::Array1<i64>> {
+        consonant: Array1<i64>,
+        vowel: Array1<i64>,
+        note_duration: Array1<i64>,
+    ) -> crate::Result<Array1<i64>> {
         let PredictSingConsonantLengthOutput { consonant_lengths } = self
             .run(
                 |inner_voice_id| PredictSingConsonantLengthInput {
@@ -1344,9 +1342,9 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain
     /// モデル`predict_sing_f0`を実行し、出力を`Array1`にsqueezeする。
     async fn predict_sing_f0(
         &self,
-        phoneme: ndarray::Array1<i64>,
-        note: ndarray::Array1<i64>,
-    ) -> crate::Result<ndarray::Array1<f32>> {
+        phoneme: Array1<i64>,
+        note: Array1<i64>,
+    ) -> crate::Result<Array1<f32>> {
         let PredictSingF0Output { f0s } = self
             .run(
                 |inner_voice_id| PredictSingF0Input {
@@ -1364,10 +1362,10 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherDomain
     /// モデル`predict_sing_volume`を実行し、出力を`Array1`にsqueezeする。
     async fn predict_sing_volume(
         &self,
-        phoneme: ndarray::Array1<i64>,
-        note: ndarray::Array1<i64>,
-        f0: ndarray::Array1<f32>,
-    ) -> crate::Result<ndarray::Array1<f32>> {
+        phoneme: Array1<i64>,
+        note: Array1<i64>,
+        f0: Array1<f32>,
+    ) -> crate::Result<Array1<f32>> {
         let PredictSingVolumeOutput { volumes } = self
             .run(
                 |inner_voice_id| PredictSingVolumeInput {
@@ -1388,11 +1386,11 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, FrameDecodeDomain> {
     /// モデル`sf_decode`を実行し、出力を`Array1`にsqueezeする。
     async fn sf_decode(
         &self,
-        phoneme: ndarray::Array1<i64>,
-        f0: ndarray::Array1<f32>,
-        volume: ndarray::Array1<f32>,
+        phoneme: Array1<i64>,
+        f0: Array1<f32>,
+        volume: Array1<f32>,
         cancellable: A::Cancellable,
-    ) -> crate::Result<ndarray::Array1<f32>> {
+    ) -> crate::Result<Array1<f32>> {
         let SfDecodeOutput { wav } = self
             .run(
                 |inner_voice_id| SfDecodeInput {
@@ -1413,7 +1411,7 @@ impl InnerVoiceId {
     /// 各[`InferenceInputSignature`]の`speaker_id`に適した形に変換する。
     ///
     /// [`InferenceInputSignature`]: crate::core::infer::InferenceInputSignature
-    fn to_speaker_id(self) -> ndarray::Array1<i64> {
+    fn to_speaker_id(self) -> Array1<i64> {
         ndarray::array![self.raw_id().into()]
     }
 }
@@ -1695,6 +1693,7 @@ pub(crate) mod blocking {
     use easy_ext::ext;
     use futures_core::Stream as _;
     use futures_util::StreamExt as _;
+    use ndarray::{Array1, Array2};
     use typed_floats::{NonNaNFinite, PositiveFinite};
 
     use crate::{
@@ -2693,9 +2692,9 @@ pub(crate) mod blocking {
 
         pub fn render_audio_segment(
             &self,
-            spec: ndarray::Array2<f32>,
+            spec: Array2<f32>,
             style_id: StyleId,
-        ) -> crate::Result<ndarray::Array1<f32>> {
+        ) -> crate::Result<Array1<f32>> {
             self.0
                 .inferer::<StreamingTalkDomain>(style_id)?
                 .render_audio_segment(spec)
@@ -2724,11 +2723,11 @@ pub(crate) mod blocking {
 
         pub fn predict_sing_consonant_length(
             &self,
-            consonant: ndarray::Array1<i64>,
-            vowel: ndarray::Array1<i64>,
-            note_duration: ndarray::Array1<i64>,
+            consonant: Array1<i64>,
+            vowel: Array1<i64>,
+            note_duration: Array1<i64>,
             style_id: StyleId,
-        ) -> crate::Result<ndarray::Array1<i64>> {
+        ) -> crate::Result<Array1<i64>> {
             self.0
                 .inferer::<SingingTeacherDomain>(style_id)?
                 .predict_sing_consonant_length(consonant, vowel, note_duration)
@@ -2737,10 +2736,10 @@ pub(crate) mod blocking {
 
         pub fn predict_sing_f0(
             &self,
-            phoneme: ndarray::Array1<i64>,
-            note: ndarray::Array1<i64>,
+            phoneme: Array1<i64>,
+            note: Array1<i64>,
             style_id: StyleId,
-        ) -> crate::Result<ndarray::Array1<f32>> {
+        ) -> crate::Result<Array1<f32>> {
             self.0
                 .inferer::<SingingTeacherDomain>(style_id)?
                 .predict_sing_f0(phoneme, note)
@@ -2749,11 +2748,11 @@ pub(crate) mod blocking {
 
         pub fn predict_sing_volume(
             &self,
-            phoneme: ndarray::Array1<i64>,
-            note: ndarray::Array1<i64>,
-            f0: ndarray::Array1<f32>,
+            phoneme: Array1<i64>,
+            note: Array1<i64>,
+            f0: Array1<f32>,
             style_id: StyleId,
-        ) -> crate::Result<ndarray::Array1<f32>> {
+        ) -> crate::Result<Array1<f32>> {
             self.0
                 .inferer::<SingingTeacherDomain>(style_id)?
                 .predict_sing_volume(phoneme, note, f0)
@@ -2762,11 +2761,11 @@ pub(crate) mod blocking {
 
         pub fn sf_decode(
             &self,
-            phoneme: ndarray::Array1<i64>,
-            f0: ndarray::Array1<f32>,
-            volume: ndarray::Array1<f32>,
+            phoneme: Array1<i64>,
+            f0: Array1<f32>,
+            volume: Array1<f32>,
             style_id: StyleId,
-        ) -> crate::Result<ndarray::Array1<f32>> {
+        ) -> crate::Result<Array1<f32>> {
             self.0
                 .inferer::<FrameDecodeDomain>(style_id)?
                 .sf_decode(phoneme, f0, volume, ())
