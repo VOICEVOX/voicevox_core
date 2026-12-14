@@ -454,26 +454,53 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
 
     fn run_blocking(
         OnnxruntimeRunContext { sess, inputs }: Self::RunContext,
+        shrunk_memory: bool,
     ) -> anyhow::Result<Vec<OutputTensor>> {
-        extract_outputs(&sess.lock_blocking().run(inputs)?)
+        let mut run_options = RunOptions::new()?;
+        let mut session = sess.lock_blocking();
+        if shrunk_memory {
+            set_enable_memory_arena_shrinkage_option(&mut run_options, &session)?;
+        }
+        extract_outputs(&session.run_with_options(inputs, &run_options)?)
     }
 
     async fn run_async(
         OnnxruntimeRunContext { sess, inputs }: Self::RunContext,
+        shrunk_memory: bool,
         cancellable: bool,
     ) -> anyhow::Result<Vec<OutputTensor>> {
+        let mut run_options = RunOptions::new()?;
         if cancellable {
-            extract_outputs(
-                &sess
-                    .lock()
-                    .await
-                    .run_async(inputs, &RunOptions::new()?)?
-                    .await?,
-            )
+            let mut session = sess.lock().await;
+            if shrunk_memory {
+                set_enable_memory_arena_shrinkage_option(&mut run_options, &session)?;
+            }
+            extract_outputs(&session.run_async(inputs, &run_options)?.await?)
         } else {
-            ::blocking::unblock(move || extract_outputs(&sess.lock_blocking().run(inputs)?)).await
+            ::blocking::unblock(move || {
+                let mut session = sess.lock_blocking();
+                if shrunk_memory {
+                    set_enable_memory_arena_shrinkage_option(&mut run_options, &session)?;
+                }
+                extract_outputs(&session.run_with_options(inputs, &run_options)?)
+            })
+            .await
         }
     }
+}
+
+fn set_enable_memory_arena_shrinkage_option(
+    run_options: &mut RunOptions,
+    session: &ort::session::Session,
+) -> anyhow::Result<()> {
+    let memory_info = session.allocator().memory_info();
+    let value = if memory_info.device_type() == ort::memory::DeviceType::GPU {
+        &format!("cpu:0;gpu{}", memory_info.device_id())
+    } else {
+        "cpu:0"
+    };
+    run_options.add_config_entry("memory.enable_memory_arena_shrinkage", value)?;
+    Ok(())
 }
 
 pub(crate) struct OnnxruntimeRunContext {

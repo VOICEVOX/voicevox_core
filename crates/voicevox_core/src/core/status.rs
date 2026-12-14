@@ -463,6 +463,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime, D: InferenceDomain> Inferer<A, R, 
     pub(crate) async fn run<F, I>(
         &self,
         input: F,
+        shrunk_memory: bool,
         cancellable: A::Cancellable,
     ) -> crate::Result<<I::Signature as InferenceSignature>::Output>
     where
@@ -471,7 +472,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime, D: InferenceDomain> Inferer<A, R, 
     {
         self.session_set
             .get()
-            .run::<A>(input(self.inner_voice_id), cancellable)
+            .run::<A>(input(self.inner_voice_id), shrunk_memory, cancellable)
             .await
     }
 }
@@ -837,11 +838,15 @@ mod tests {
             Ok(((), in_infos.to_owned(), out_infos.to_owned()))
         }
 
-        fn run_blocking(_: Self::RunContext) -> anyhow::Result<Vec<OutputTensor>> {
+        fn run_blocking(_: Self::RunContext, _: bool) -> anyhow::Result<Vec<OutputTensor>> {
             unimplemented!();
         }
 
-        async fn run_async(_: Self::RunContext, _: bool) -> anyhow::Result<Vec<OutputTensor>> {
+        async fn run_async(
+            _: Self::RunContext,
+            _: bool,
+            _: bool,
+        ) -> anyhow::Result<Vec<OutputTensor>> {
             unimplemented!();
         }
     }
