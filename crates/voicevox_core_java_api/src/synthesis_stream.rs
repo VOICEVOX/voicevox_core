@@ -5,42 +5,20 @@ use jni::{
     objects::JObject,
     sys::{JNI_FALSE, jboolean, jbyteArray},
 };
-use ouroboros::self_referencing;
-use voicevox_core::{
-    __internal::interop::PeekIfEmpty as _,
-    blocking::{OpenJtalk, Synthesizer},
-};
+use voicevox_core::__internal::interop::PeekIfEmpty as _;
 
 use crate::common::{Closable, HasJavaClassIdent, throw_if_err};
 
 pub(crate) type SynthesisStream = Arc<Closable<SynthesisStreamBody>>;
 
-/// `Synthesizer`を借用する`SynthesisStream`を、所有権つきで保持するための構造体。
-///
-/// `Arc<Synthesizer>`を持つため、Java側で`Synthesizer`がdropされた後でも、このストリームは使い続けられる。
-#[self_referencing]
-struct SynthesisStreamInner {
-    synthesizer: Arc<Synthesizer<OpenJtalk>>,
-
-    #[borrows(synthesizer)]
-    #[covariant]
-    stream: voicevox_core::blocking::SynthesisStream<'this>,
-}
-
-/// [`Closable`]に入れるための、[`SynthesisStreamInner`]のラッパー。
+/// [`Closable`]に入れるための、[`voicevox_core::blocking::SynthesisStream`]のラッパー。
 ///
 /// [`Closable::read`]は共有参照しか返さないので、`next`のための可変参照は[`Mutex`]で得る。
-pub(crate) struct SynthesisStreamBody(Mutex<SynthesisStreamInner>);
+pub(crate) struct SynthesisStreamBody(Mutex<voicevox_core::blocking::SynthesisStream<'static>>);
 
 impl SynthesisStreamBody {
-    pub(crate) fn try_new<E>(
-        synthesizer: Arc<Synthesizer<OpenJtalk>>,
-        stream: impl for<'this> FnOnce(
-            &'this Arc<Synthesizer<OpenJtalk>>,
-        )
-            -> Result<voicevox_core::blocking::SynthesisStream<'this>, E>,
-    ) -> Result<Self, E> {
-        SynthesisStreamInner::try_new(synthesizer, stream).map(|inner| Self(Mutex::new(inner)))
+    pub(crate) fn new(stream: voicevox_core::blocking::SynthesisStream<'_>) -> Self {
+        Self(Mutex::new(stream.into_static()))
     }
 }
 
@@ -69,7 +47,6 @@ unsafe extern "system" fn Java_jp_hiroshiba_voicevoxcore_blocking_SynthesisStrea
             .0
             .lock()
             .unwrap_or_else(|e| panic!("{e}"))
-            .borrow_stream()
             .is_empty();
 
         Ok((!is_empty).into())
@@ -91,11 +68,7 @@ unsafe extern "system" fn Java_jp_hiroshiba_voicevoxcore_blocking_SynthesisStrea
             unsafe { env.get_rust_field::<_, _, SynthesisStream>(&this, "handle") }?.clone();
         let internal = internal.read()?;
 
-        let pcm = internal
-            .0
-            .lock()
-            .unwrap_or_else(|e| panic!("{e}"))
-            .with_stream_mut(|stream| stream.next());
+        let pcm = internal.0.lock().unwrap_or_else(|e| panic!("{e}")).next();
 
         match pcm {
             Some(pcm) => Ok(env.byte_array_from_slice(&pcm?)?.into_raw()),

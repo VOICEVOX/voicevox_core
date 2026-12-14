@@ -20,7 +20,7 @@ pub enum VoicevoxResultCode {
     VOICEVOX_RESULT_GPU_SUPPORT_ERROR = 4,
     /// 推論ライブラリのロードまたは初期化ができなかった
     VOICEVOX_RESULT_INIT_INFERENCE_RUNTIME_ERROR = 29,
-    /// スタイルIDに対するスタイルが見つからなかった
+    /// スタイルIDに対するスタイルが見つからなかった、または機能が不足している
     VOICEVOX_RESULT_STYLE_NOT_FOUND_ERROR = 6,
     /// 音声モデルIDに対する音声モデルが見つからなかった
     VOICEVOX_RESULT_MODEL_NOT_FOUND_ERROR = 7,
@@ -93,12 +93,11 @@ pub(crate) const fn error_result_to_message(result_code: VoicevoxResultCode) -> 
         }
         VOICEVOX_RESULT_OK => c"エラーが発生しませんでした",
         VOICEVOX_RESULT_STYLE_NOT_FOUND_ERROR => {
-            c"指定されたIDに対するスタイルが見つかりませんでした。音声モデルが読み込まれていない\
-              か、読み込みが解除されています"
+            c"指定されたIDと機能に対するスタイルが見つかりませんでした"
         }
         VOICEVOX_RESULT_MODEL_NOT_FOUND_ERROR => {
-            c"指定されたIDに対する音声モデルが見つかりませんでした。読み込まれていないか、読み込み\
-              が既に解除されています"
+            c"指定されたIDに対する音声モデルが見つかりませんでした。読み込まれていないか、\
+              既に取り除かれています"
         }
         VOICEVOX_RESULT_RUN_MODEL_ERROR => c"正常に推論することができませんでした",
         VOICEVOX_RESULT_ANALYZE_TEXT_ERROR => c"入力テキストの解析に失敗しました",

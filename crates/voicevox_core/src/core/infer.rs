@@ -222,7 +222,7 @@ pub(crate) trait InferenceOutputSignature:
 
 trait OutputScalar: Sized {
     const KIND: OutputScalarKind;
-    fn extract(tensor: OutputTensor) -> std::result::Result<ArrayD<Self>, ExtractError>;
+    fn extract(tensor: OutputTensor) -> Result<ArrayD<Self>, ExtractError>;
 }
 
 #[duplicate_item(
@@ -233,7 +233,7 @@ trait OutputScalar: Sized {
 impl OutputScalar for T {
     const KIND: OutputScalarKind = OutputScalarKind::Kind;
 
-    fn extract(tensor: OutputTensor) -> std::result::Result<ArrayD<Self>, ExtractError> {
+    fn extract(tensor: OutputTensor) -> Result<ArrayD<Self>, ExtractError> {
         match tensor {
             OutputTensor::Kind(tensor) => Ok(tensor),
             _ => Err(ExtractError::Datatype),

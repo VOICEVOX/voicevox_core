@@ -6,14 +6,14 @@ use std::{
 };
 
 use libc::c_int;
-
+use ndarray::{ArrayView, ArrayView2};
 use tracing::warn;
 use voicevox_core::{
     __internal::interop::{PerformInference as _, ToJsonValue as _, WAVE_SAMPLES_PER_FRAME},
     OnExistingVoiceModelId, StyleId, VoiceModelId,
 };
 
-use crate::{helpers::display_error, init_logger_once};
+use crate::{LibMode, helpers::display_error, init_logger_once};
 
 macro_rules! ensure_initialized {
     ($synthesizer:expr $(,)?) => {
@@ -114,12 +114,12 @@ static VOICE_MODEL_SET: LazyLock<VoiceModelSet> = LazyLock::new(|| {
 
         root_dir
             .read_dir()
-            .and_then(|entries| entries.collect::<std::result::Result<Vec<_>, _>>())
+            .and_then(|entries| entries.collect::<Result<Vec<_>, _>>())
             .unwrap_or_else(|e| panic!("{}が読めませんでした: {e}", root_dir.display()))
             .into_iter()
             .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "vvm"))
             .map(|entry| voicevox_core::blocking::VoiceModelFile::open(entry.path()).map(Arc::new))
-            .collect::<std::result::Result<_, _>>()
+            .collect::<Result<_, _>>()
             .unwrap()
     }
 
@@ -149,7 +149,7 @@ fn set_message(message: &str) {
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 #[unsafe(no_mangle)]
 pub extern "C" fn initialize(use_gpu: bool, cpu_num_threads: c_int, load_all_models: bool) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     let result = (|| {
         let synthesizer = voicevox_core::blocking::Synthesizer::builder(*ONNXRUNTIME)
             .acceleration_mode(if use_gpu {
@@ -184,7 +184,7 @@ pub extern "C" fn initialize(use_gpu: bool, cpu_num_threads: c_int, load_all_mod
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 #[unsafe(no_mangle)]
 pub extern "C" fn load_model(style_id: i64) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     let style_id = StyleId::new(style_id as u32);
     let model_set = voice_model_set();
     if let Some(model_id) = model_set.style_model_map.get(&style_id) {
@@ -210,7 +210,7 @@ pub extern "C" fn load_model(style_id: i64) -> bool {
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 #[unsafe(no_mangle)]
 pub extern "C" fn is_model_loaded(speaker_id: i64) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     ensure_initialized!(&*lock_synthesizer())
         .is_loaded_model_by_style_id(StyleId::new(speaker_id as u32))
 }
@@ -218,14 +218,14 @@ pub extern "C" fn is_model_loaded(speaker_id: i64) -> bool {
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 #[unsafe(no_mangle)]
 pub extern "C" fn finalize() {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     *lock_synthesizer() = None;
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 #[unsafe(no_mangle)]
 pub extern "C" fn metas() -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     let model_set = voice_model_set();
     model_set.all_metas_json.as_ptr()
 }
@@ -233,14 +233,14 @@ pub extern "C" fn metas() -> *const c_char {
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 #[unsafe(no_mangle)]
 pub extern "C" fn last_error_message() -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     ERROR_MESSAGE.lock().unwrap().as_ptr() as *const c_char
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 #[unsafe(no_mangle)]
 pub extern "C" fn supported_devices() -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     return SUPPORTED_DEVICES.as_ptr();
 
     static SUPPORTED_DEVICES: LazyLock<CString> =
@@ -259,7 +259,7 @@ pub unsafe extern "C" fn yukarin_s_forward(
     speaker_id: *mut i64,
     output: *mut f32,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(phoneme_list);
     assert_aligned(speaker_id);
     assert_aligned(output);
@@ -305,7 +305,7 @@ pub unsafe extern "C" fn yukarin_sa_forward(
     speaker_id: *mut i64,
     output: *mut f32,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(vowel_phoneme_list);
     assert_aligned(consonant_phoneme_list);
     assert_aligned(start_accent_list);
@@ -355,7 +355,7 @@ pub unsafe extern "C" fn decode_forward(
     speaker_id: *mut i64,
     output: *mut f32,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(f0);
     assert_aligned(phoneme);
     assert_aligned(speaker_id);
@@ -404,7 +404,7 @@ pub unsafe extern "C" fn generate_full_intermediate(
     use voicevox_core::__internal::interop::{
         AUDIO_FEATURE_BINS as FEATURE_SIZE, MARGIN as MARGIN_WIDTH,
     };
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(f0);
     assert_aligned(phoneme);
     assert_aligned(speaker_id);
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn render_audio_segment(
     speaker_id: *mut i64,
     output: *mut f32,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(audio_feature);
     assert_aligned(speaker_id);
     assert_aligned(output);
@@ -467,9 +467,7 @@ pub unsafe extern "C" fn render_audio_segment(
     let synthesizer = &*lock_synthesizer();
     let result = ensure_initialized!(synthesizer).render_audio_segment(
         // SAFETY: The safety contract must be upheld by the caller.
-        unsafe {
-            ndarray::ArrayView2::from_shape_ptr([length, feature_size], audio_feature).to_owned()
-        },
+        unsafe { ArrayView2::from_shape_ptr([length, feature_size], audio_feature).to_owned() },
         StyleId::new(unsafe { *speaker_id as u32 }),
     );
     match result {
@@ -510,7 +508,7 @@ pub unsafe extern "C" fn predict_sing_consonant_length_forward(
     speaker_id: *mut i64,
     output: *mut i64,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(consonant);
     assert_aligned(vowel);
     assert_aligned(note_duration);
@@ -520,9 +518,9 @@ pub unsafe extern "C" fn predict_sing_consonant_length_forward(
     let synthesizer = &*lock_synthesizer();
     let result = ensure_initialized!(synthesizer).predict_sing_consonant_length(
         // SAFETY: The safety contract must be upheld by the caller.
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], consonant) }.to_owned(),
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], vowel) }.to_owned(),
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], note_duration) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], consonant) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], vowel) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], note_duration) }.to_owned(),
         StyleId::new(unsafe { *speaker_id as u32 }),
     );
     match result {
@@ -561,7 +559,7 @@ pub unsafe extern "C" fn predict_sing_f0_forward(
     speaker_id: *mut i64,
     output: *mut f32,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(phoneme);
     assert_aligned(note);
     assert_aligned(speaker_id);
@@ -570,8 +568,8 @@ pub unsafe extern "C" fn predict_sing_f0_forward(
     let synthesizer = &*lock_synthesizer();
     let result = ensure_initialized!(synthesizer).predict_sing_f0(
         // SAFETY: The safety contract must be upheld by the caller.
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], note) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], note) }.to_owned(),
         StyleId::new(unsafe { *speaker_id as u32 }),
     );
     match result {
@@ -612,7 +610,7 @@ pub unsafe extern "C" fn predict_sing_volume_forward(
     speaker_id: *mut i64,
     output: *mut f32,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(phoneme);
     assert_aligned(note);
     assert_aligned(f0);
@@ -622,9 +620,9 @@ pub unsafe extern "C" fn predict_sing_volume_forward(
     let synthesizer = &*lock_synthesizer();
     let result = ensure_initialized!(synthesizer).predict_sing_volume(
         // SAFETY: The safety contract must be upheld by the caller.
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], note) }.to_owned(),
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], f0) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], note) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], f0) }.to_owned(),
         StyleId::new(unsafe { *speaker_id as u32 }),
     );
     match result {
@@ -665,7 +663,7 @@ pub unsafe extern "C" fn sf_decode_forward(
     speaker_id: *mut i64,
     output: *mut f32,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::CompatibleEngine);
     assert_aligned(phoneme);
     assert_aligned(f0);
     assert_aligned(volume);
@@ -675,9 +673,9 @@ pub unsafe extern "C" fn sf_decode_forward(
     let synthesizer = &*lock_synthesizer();
     let result = ensure_initialized!(synthesizer).sf_decode(
         // SAFETY: The safety contract must be upheld by the caller.
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], f0) }.to_owned(),
-        unsafe { ndarray::ArrayView::from_shape_ptr([length], volume) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], phoneme) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], f0) }.to_owned(),
+        unsafe { ArrayView::from_shape_ptr([length], volume) }.to_owned(),
         StyleId::new(unsafe { *speaker_id as u32 }),
     );
     match result {

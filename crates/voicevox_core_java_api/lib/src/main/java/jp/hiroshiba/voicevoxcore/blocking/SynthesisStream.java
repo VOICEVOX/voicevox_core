@@ -5,7 +5,6 @@ import java.io.Closeable;
 import java.util.NoSuchElementException;
 import java.util.function.Consumer;
 import jp.hiroshiba.voicevoxcore.exceptions.RunModelException;
-import jp.hiroshiba.voicevoxcore.exceptions.StyleNotFoundException;
 import jp.hiroshiba.voicevoxcore.internal.Dll;
 
 /**
@@ -37,7 +36,6 @@ public final class SynthesisStream implements Closeable {
    *
    * @return 次の要素。
    * @throws NoSuchElementException 要素が無い場合。
-   * @throws StyleNotFoundException 利用中の音声モデルが{@link Synthesizer#unloadVoiceModel アンロード}されていた場合。
    * @throws RunModelException 推論に失敗した、または推論結果が異常だった場合。
    * @throws IllegalStateException {@link #close()}の後、もしくは{@link #close()}の実行中に呼ばれた場合。
    */
@@ -54,7 +52,6 @@ public final class SynthesisStream implements Closeable {
    * 残りの要素をすべて、順に{@code action}へ渡す。
    *
    * @param action 要素を受け取る処理。
-   * @throws StyleNotFoundException 利用中の音声モデルが{@link Synthesizer#unloadVoiceModel アンロード}されていた場合。
    * @throws RunModelException 推論に失敗した、または推論結果が異常だった場合。
    * @throws IllegalStateException {@link #close()}の後、もしくは{@link #close()}の実行中に呼ばれた場合。
    */

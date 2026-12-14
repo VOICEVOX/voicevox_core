@@ -3,7 +3,7 @@
 //! VVM ファイルの定義と形式は[ドキュメント](../../../docs/guide/dev/vvm.md)を参照。
 
 pub(super) mod compat;
-pub(super) mod manifest;
+pub(crate) mod manifest;
 
 use std::{
     collections::HashMap,
@@ -51,7 +51,7 @@ pub(super) type ModelBytesWithInnerVoiceIdsByDomain = inference_domain_map_value
 
 /// 音声モデルID。
 ///
-/// `Synthesizer`はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+/// `Synthesizer`はこのIDをキーとして、音声モデルの挿入・削除を行う。
 ///
 /// 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。[VOICEVOX/voicevox_vvm]で管理されているVVMでは、次の方針が取られている。
 ///
@@ -526,8 +526,10 @@ impl ModelBytes {
 impl InferenceDomainMap<ManifestDomains> {
     /// manifestとして対応していない`StyleType`に対してエラーを返す。
     ///
-    /// `Status`はこのバリデーションを信頼し、`InferenceDomain`の不足時にパニックする。
-    fn check_acceptable(&self, metas: &[CharacterMeta]) -> std::result::Result<(), StyleType> {
+    /// `Status`はこのバリデーションを信頼し、`InferenceDomain`の不足時に[`StyleNotFoundError`]を出す。
+    ///
+    /// [`StyleNotFoundError`]: super::status::StyleNotFoundError
+    fn check_acceptable(&self, metas: &[CharacterMeta]) -> Result<(), StyleType> {
         let err = metas
             .iter()
             .flat_map(|CharacterMeta { styles, .. }| styles)
@@ -639,7 +641,7 @@ pub(crate) mod nonblocking {
         path::Path,
     };
 
-    use crate::{Result, VoiceModelMeta, assert::assert_send_sync, asyncs::BlockingThreadPool};
+    use crate::{VoiceModelMeta, assert::assert_send_sync, asyncs::BlockingThreadPool};
 
     use super::{Inner, VoiceModelId};
 
@@ -657,7 +659,7 @@ pub(crate) mod nonblocking {
 
     impl self::VoiceModelFile {
         /// VVMファイルを開く。
-        pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
+        pub async fn open(path: impl AsRef<Path>) -> crate::Result<Self> {
             Inner::open(path).await.map(Self)
         }
 
@@ -731,7 +733,7 @@ mod tests {
     fn check_acceptable_works(
         #[case] manifest: &InferenceDomainMap<ManifestDomains>,
         #[case] metas: &[CharacterMeta],
-        #[case] expected: std::result::Result<(), ()>,
+        #[case] expected: Result<(), ()>,
     ) {
         let actual = manifest.check_acceptable(metas).map_err(|_| ());
         assert_eq!(expected, actual);
