@@ -198,8 +198,6 @@ TODO: 後で書きます。
 +wav = bytes(wav)
 ```
 
-出力サンプリングレートを変更して分割合成する場合は、`streaming_synthesis` を使うと区間をまたいで連続的にリサンプリングできます。以下の例のように `render` を区間ごとに呼ぶと、リサンプリングが必要な場合に警告が出ます。各区間を独立にリサンプリングするため、継ぎ目にノイズが入ったり、全体の長さがずれたりすることがあります。
-
 ```py
 # 音声合成の区切り方を細かく制御したい場合
 
@@ -220,6 +218,8 @@ C APIにおける`streaming_synthesis`は未実装です。代わりに`create_a
 
 TODO: 以下の内容を解説予定です。
 
+- `create_audio_feature`に`24000`以外の`output_sampling_rate`を与えるのは非推奨で、リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討すべしという話
+    - 現時点では`render`はリサンプルされた音声を出力するが、次の破壊的リリースでは`output_sampling_rate`を無視するようになる予定
 - 区切りを小さくするとEコア/LITTLEコアが使われやすくなる問題（[#1455](https://github.com/VOICEVOX/voicevox_core/issues/1455)）について
 - [RTF](https://www.google.com/search?q=Real%20Time%20Factor)の話
 - `StreamingSynthesis`は要素をリクエストするまで音声合成処理をしないので、ストリーミング音声再生では一工夫要るという話（[#1467](https://github.com/VOICEVOX/voicevox_core/issues/1467)）

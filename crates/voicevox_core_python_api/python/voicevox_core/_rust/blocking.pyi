@@ -471,9 +471,16 @@ class Synthesizer:
         """
         :class:`AudioQuery` から中間表現である :class:`AudioFeature` を生成する。
 
+        :attr:`audio_query.output_sampling_rate <voicevox_core.AudioQuery.output_sampling_rate>`
+        が ``24000`` 以外の値の場合 ``logging.WARNING``
+        レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから
+        ``output_sampling_rate``
+        を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは
+        :meth:`streaming_synthesis` を使うこと。
+
         .. warning::
 
-            ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの
+            ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの
             `ストリーミング音声合成 <https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成>`_
             を参照。
 
@@ -495,9 +502,10 @@ class Synthesizer:
         """
         :class:`AudioFeatureSlice` からPCM形式の音声バイナリを生成する。
 
-        出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
-        区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は
-        :meth:`streaming_synthesis` を推奨する。
+        :meth:`create_audio_feature` のドキュメントで述べた通り、現時点では
+        :attr:`AudioQuery.output_sampling_rate <voicevox_core.AudioQuery.output_sampling_rate>`
+        に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから ``output_sampling_rate``
+        を無視するようになる予定。
 
         Parameters
         ----------

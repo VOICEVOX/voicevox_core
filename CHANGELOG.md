@@ -19,12 +19,13 @@
 
 ### Added
 
+- `AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に、1以上2³²-1以下の任意の値が設定できるようになります ([#1511])。
+    - これまでも24000の倍数を指定することでリサンプリングのような処理が行われていましたが、リサンプリングとしては適切ではありませんでした。これからは適切にリサンプルされます。
+    - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出ます。リサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
 - \[Java\] `Synthesizer::streamingSynthesis`と`SynthesisStream`が追加されます ([#1480], [#1505])。
 
 ### Changed
 
-- `AudioQuery`と`FrameAudioQuery`の出力サンプリングレートに、12kHz、16kHz、44.1kHzなど、24kHzの倍数以外も指定できるようになります。48kHzなどの従来から指定できた値でも、リサンプリングの方法が変わります ([#1511])。
-    - `Synthesizer::render`はリサンプリングが必要な場合に警告を出します。区間の継ぎ目で音が途切れることがあるため、分割して合成する場合は`streaming_synthesis`を推奨します。
 - `Synthesizer`が並行に動作する仕組みを変えました。これにより、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます。詳細は`Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`の説明をご覧ください ([#1505])。
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
 - \[Rust\] 依存ライブラリが変化します ([#1489], [#1505], [#1511])。

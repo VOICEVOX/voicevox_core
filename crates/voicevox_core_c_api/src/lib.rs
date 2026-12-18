@@ -1912,8 +1912,12 @@ pub unsafe extern "C" fn voicevox_synthesizer_synthesis(
 ///
 /// 生成した中間表現を解放するには ::voicevox_audio_feature_delete を使う。
 ///
+/// `audio_query_json`で指定した`AudioQuery`の`outputSamplingRate`が`24000`以外の値の場合`WARN`レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
+///
+/// C APIには、区間をまたいでリサンプリングできる`streaming_synthesis`に相当する関数はまだない。
+///
 /// > [!WARNING]
-/// > ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
+/// > ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
 ///
 /// [ストリーミング音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成
 ///
@@ -2202,8 +2206,7 @@ pub unsafe extern "C" fn voicevox_audio_feature_slice_slice(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// ::VoicevoxAudioFeatureSlice から、16bit PCMで音声波形を生成する。
 ///
-/// 出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
-/// 区間ごとにリサンプリングすると継ぎ目で音が途切れることがある。
+/// ::voicevox_synthesizer_create_audio_feature のドキュメントで述べた通り、現時点では`AudioQuery`の`outputSamplingRate`に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
 ///
 /// 生成されたPCMデータが`0`バイトのとき、`output_pcm_length`には`0`が、`output_pcm`には ::voicevox_empty_bytes が書き込まれる。
 ///

@@ -306,7 +306,13 @@ public final class Synthesizer {
   /**
    * {@link AudioQuery} から音声合成用の中間表現を生成する。
    *
-   * <p>ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの<a
+   * <p>{@link AudioQuery#outputSamplingRate audioQuery.outputSamplingRate}が{@code
+   * 24000}以外の値の場合{@code
+   * WARN}レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから{@code
+   * outputSamplingRate}を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは{@link
+   * #streamingSynthesis}を使うこと。
+   *
+   * <p>ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの<a
    * href="https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#%E3%82%B9%E3%83%88%E3%83%AA%E3%83%BC%E3%83%9F%E3%83%B3%E3%82%B0%E9%9F%B3%E5%A3%B0%E5%90%88%E6%88%90">ストリーミング音声合成</a>を参照。
    *
    * @param audioQuery {@link AudioQuery}。
@@ -322,8 +328,9 @@ public final class Synthesizer {
   /**
    * 音声合成用の中間表現から指定区間の16-bit PCM音声を生成する。
    *
-   * <p>出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
-   * 区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は{@link #streamingSynthesis}を推奨する。
+   * <p>{@link #createAudioFeature}のドキュメントで述べた通り、現時点では{@link
+   * AudioQuery#outputSamplingRate}に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから{@code
+   * outputSamplingRate}を無視するようになる予定。
    *
    * @param audioFeatureSlice 音声合成用の中間表現。
    * @return 16-bit PCM音声データ。
@@ -340,8 +347,9 @@ public final class Synthesizer {
   /**
    * 音声合成用の中間表現から指定区間の16-bit PCM音声を生成する。
    *
-   * <p>出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
-   * 区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は{@link #streamingSynthesis}を推奨する。
+   * <p>{@link #createAudioFeature}のドキュメントで述べた通り、現時点では{@link
+   * AudioQuery#outputSamplingRate}に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから{@code
+   * outputSamplingRate}を無視するようになる予定。
    *
    * @param audioFeature 音声合成用の中間表現。
    * @return 16-bit PCM音声データ。

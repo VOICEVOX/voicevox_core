@@ -435,7 +435,16 @@ trait AsInner {
             .enable_interrogative_upspeak(options.enable_interrogative_upspeak)
             .calculate();
         let audio_query = &audio_query.to_validated()?;
-        self.inferer::<StreamingTalkDomain>(style_id)?
+        let inferer = self.inferer::<StreamingTalkDomain>(style_id)?;
+        if audio_query.output_sampling_rate.get() != inferer.sampling_rate {
+            warn!(
+                "`Synthesizer::create_audio_feature` will ignore `output_sampling_rate` starting with \
+                 the next breaking release. For now, `Synthesizer::render` resamples each slice \
+                 independently from {} Hz to {} Hz, which may cause discontinuities at slice boundaries.",
+                inferer.sampling_rate, audio_query.output_sampling_rate,
+            );
+        }
+        inferer
             .create_audio_feature(audio_query, frame_length, style_id, options)
             .await
     }
@@ -444,13 +453,6 @@ trait AsInner {
     async fn render(&self, audio: AudioFeatureSlice<'_>) -> crate::Result<Vec<u8>> {
         let inferer = self.inferer::<StreamingTalkDomain>(audio.style_id())?;
         let options = audio.pcm_options();
-        if options.output_sampling_rate != inferer.sampling_rate {
-            warn!(
-                "`Synthesizer::render` is resampling from {} Hz to {} Hz. \
-                 Resampling each slice independently may cause discontinuities at slice boundaries.",
-                inferer.sampling_rate, options.output_sampling_rate,
-            );
-        }
         let mut wave = inferer.render_wave(audio).await?;
         Ok(PcmEncoder::new(options, inferer.sampling_rate, wave.len())
             .encode(wave.as_slice_mut().unwrap(), true))
@@ -1818,10 +1820,16 @@ pub(crate) mod blocking {
 
         /// AudioQueryから音声合成用の中間表現を生成する。
         ///
+        /// [`audio_query.output_sampling_rate`]が`24000`以外の値の場合[`WARN`]レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは[`streaming_synthesis`]を使うこと。
+        ///
         /// <div class="warning">
-        ///   ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの<a
+        ///   ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの<a
         ///   href="https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成">ストリーミング音声合成</a>を参照。
         /// </div>
+        ///
+        /// [`audio_query.output_sampling_rate`]: AudioQuery::output_sampling_rate
+        /// [`WARN`]: tracing::Level::WARN
+        /// [`streaming_synthesis`]: Self::streaming_synthesis
         #[cfg_attr(doc, doc(alias = "voicevox_synthesizer_create_audio_feature"))]
         pub fn create_audio_feature<'a>(
             &'a self,
@@ -1838,9 +1846,9 @@ pub(crate) mod blocking {
 
         /// 中間表現から16bit PCMで音声波形を生成する。
         ///
-        /// 出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
-        /// 区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は
-        /// [`streaming_synthesis`](Self::streaming_synthesis)を推奨する。
+        /// [`create_audio_feature`]のドキュメントで述べた通り、現時点では[`AudioQuery::output_sampling_rate`]に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。
+        ///
+        /// [`create_audio_feature`]: Self::create_audio_feature
         #[cfg_attr(doc, doc(alias = "voicevox_synthesizer_render"))]
         pub fn render<'a>(
             &self,
@@ -3154,10 +3162,16 @@ pub(crate) mod nonblocking {
 
         /// AudioQueryから音声合成用の中間表現を生成する。
         ///
+        /// [`audio_query.output_sampling_rate`]が`24000`以外の値の場合[`WARN`]レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは[`streaming_synthesis`]を使うこと。
+        ///
         /// <div class="warning">
-        ///   ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの<a
+        ///   ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの<a
         ///   href="https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成">ストリーミング音声合成</a>を参照。
         /// </div>
+        ///
+        /// [`audio_query.output_sampling_rate`]: AudioQuery::output_sampling_rate
+        /// [`WARN`]: tracing::Level::WARN
+        /// [`streaming_synthesis`]: Self::streaming_synthesis
         pub fn create_audio_feature<'a>(
             &'a self,
             audio_query: &'a AudioQuery,
@@ -3173,9 +3187,9 @@ pub(crate) mod nonblocking {
 
         /// 中間表現から16bit PCMで音声波形を生成する。
         ///
-        /// 出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
-        /// 区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は
-        /// [`streaming_synthesis`](Self::streaming_synthesis)を推奨する。
+        /// [`create_audio_feature`]のドキュメントで述べた通り、現時点では[`AudioQuery::output_sampling_rate`]に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。
+        ///
+        /// [`create_audio_feature`]: Self::create_audio_feature
         pub async fn render(
             &self,
             audio: impl Into<AudioFeatureSlice<'_>>,
