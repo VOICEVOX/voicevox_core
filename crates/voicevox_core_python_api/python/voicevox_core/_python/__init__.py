@@ -475,15 +475,9 @@ class AudioQuery:
             - :attr:`output_sampling_rate` が以下の値をとる。
                 - ``0`` 以下の値。
                 - :math:`2^{32}-1` を超過する値。
-                - ``24000`` の倍数以外 (将来的に解消予定。cf. |audio-query-validate-issue762|_)。
         - :attr:`accent_phrases` の要素のうちいずれかが |audio-query-validate-accent-phrase-validate|_ 。
 
         送出するエラーは |audio-query-validate-invalid-query-error|_ 。
-
-        また次の状態に対しては |audio-query-validate-logging-warning|_
-        レベルのログを出す。将来的にはエラーになる予定。
-
-        - :attr:`output_sampling_rate` が ``24000`` 以外の値（エラーと同様将来的に解消予定）。
 
         .. |audio-query-validate-invalid-query-error| replace:: ``InvalidQueryError``
         .. _audio-query-validate-invalid-query-error: #voicevox_core.InvalidQueryError
@@ -491,10 +485,6 @@ class AudioQuery:
         .. _audio-query-rust-ty: ../../../rust_api/voicevox_core/struct.AudioQuery.html
         .. |audio-query-validate-accent-phrase-validate| replace:: 不正
         .. _audio-query-validate-accent-phrase-validate: #voicevox_core.AccentPhrase.validate
-        .. |audio-query-validate-issue762| replace:: #762
-        .. _audio-query-validate-issue762: https://github.com/VOICEVOX/voicevox_core/issues/762
-        .. |audio-query-validate-logging-warning| replace:: ``WARNING``
-        .. _audio-query-validate-logging-warning: https://docs.python.org/3/library/logging.html#logging.WARNING
         """
         _validate_audio_query(self)
 
@@ -936,18 +926,15 @@ class FrameAudioQuery:
             - :attr:`f0` の要素がNaN、infinity、もしくは負。
             - :attr:`volume` の要素がNaNもしくは±infinity。
             - :attr:`volume_scale` がNaN、infinity、もしくは負。
-            - :attr:`output_sampling_rate` 以下の値をとる。
+            - :attr:`output_sampling_rate` が以下の値をとる。
                 - ``0`` 以下の値。
                 - :math:`2^{32}-1` を超過する値。
-                - ``24000`` の倍数以外 (将来的に解消予定。cf. |frame-audio-query-validate-issue762|_)。
         - :attr:`phonemes` の要素のうちいずれかが |frame-audio-query-validate-frame-phoneme-validate|_ 。
 
         送出するエラーは |frame-audio-query-validate-invalid-query-error|_ 。
 
         .. |frame-audio-query-rust-ty| replace:: Rust APIの ``FrameAudioQuery`` 型
         .. _frame-audio-query-rust-ty: ../../../rust_api/voicevox_core/struct.FrameAudioQuery.html
-        .. |frame-audio-query-validate-issue762| replace:: #762
-        .. _frame-audio-query-validate-issue762: https://github.com/VOICEVOX/voicevox_core/issues/762
         .. |frame-audio-query-validate-frame-phoneme-validate| replace:: 不正
         .. _frame-audio-query-validate-frame-phoneme-validate: #voicevox_core.FramePhoneme.validate
         .. |frame-audio-query-validate-invalid-query-error| replace:: ``InvalidQueryError``

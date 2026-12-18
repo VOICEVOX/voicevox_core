@@ -322,6 +322,9 @@ public final class Synthesizer {
   /**
    * 音声合成用の中間表現から指定区間の16-bit PCM音声を生成する。
    *
+   * <p>出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
+   * 区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は{@link #streamingSynthesis}を推奨する。
+   *
    * @param audioFeatureSlice 音声合成用の中間表現。
    * @return 16-bit PCM音声データ。
    * @throws RunModelException 推論に失敗した場合。
@@ -336,6 +339,9 @@ public final class Synthesizer {
 
   /**
    * 音声合成用の中間表現から指定区間の16-bit PCM音声を生成する。
+   *
+   * <p>出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
+   * 区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は{@link #streamingSynthesis}を推奨する。
    *
    * @param audioFeature 音声合成用の中間表現。
    * @return 16-bit PCM音声データ。

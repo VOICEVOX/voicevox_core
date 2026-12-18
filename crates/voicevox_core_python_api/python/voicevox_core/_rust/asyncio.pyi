@@ -502,6 +502,10 @@ class Synthesizer:
         """
         :class:`AudioFeatureSlice` からPCM形式の音声バイナリを生成する。
 
+        出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
+        区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は
+        :meth:`streaming_synthesis` を推奨する。
+
         Parameters
         ----------
         audio
@@ -672,10 +676,9 @@ class Synthesizer:
         ...     assert h.getnchannels() == (2 if query.output_stereo else 1)
         ...     assert h.getsampwidth() == struct.calcsize("h")
         ...     assert h.getframerate() == query.output_sampling_rate
-        ...     if query.output_sampling_rate == 24000:
-        ...         assert h.getnframes() == (
-        ...             query.frame_length() * int(24000 / FRAME_RATE)
-        ...         )
+        ...     assert h.getnframes() == round(
+        ...         query.frame_length() * query.output_sampling_rate / FRAME_RATE
+        ...     )
         ...     assert h.readframes(1) == b""
         """
         ...

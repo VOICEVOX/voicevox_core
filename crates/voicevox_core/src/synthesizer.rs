@@ -19,7 +19,7 @@ use std::{
     sync::Arc,
     task::{Context, Poll, ready},
 };
-use sync_wrapper::SyncFuture;
+use sync_wrapper::{SyncFuture, SyncWrapper};
 use tracing::{info, warn};
 use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 
@@ -54,9 +54,8 @@ use crate::{
     },
     dim::AUDIO_FEATURE_BINS,
     engine::{
-        IteratorExt as _, PhonemeCode, WAV_PREFIX_LEN,
+        IteratorExt as _, PcmEncoder, PhonemeCode, WAV_PREFIX_LEN,
         audio_length::AudioSegmentation,
-        s16le_wav_prefix,
         song::{
             self,
             interpret::{ConsonantLengthsFeature, PhonemeFeature, SfDecoderFeature},
@@ -68,10 +67,9 @@ use crate::{
             ValidatedAudioQuery, create_kana_from_unvalidated, initial_process, parse_kana,
             split_mora,
         },
-        to_s16le_pcm, wav_from_s16le,
     },
     error::ErrorRepr,
-    frame::{DEFAULT_SAMPLING_RATE, WAVE_SAMPLES_PER_FRAME},
+    frame::WAVE_SAMPLES_PER_FRAME,
     future::FutureExt as _,
     numerics::positive_finite_f32,
 };
@@ -444,9 +442,18 @@ trait AsInner {
 
     // ここで`impl Into<…>`を要求すると、futureが`Send`ではなくなってしまうらしい。
     async fn render(&self, audio: AudioFeatureSlice<'_>) -> crate::Result<Vec<u8>> {
-        self.inferer::<StreamingTalkDomain>(audio.style_id())?
-            .render(audio)
-            .await
+        let inferer = self.inferer::<StreamingTalkDomain>(audio.style_id())?;
+        let options = audio.pcm_options();
+        if options.output_sampling_rate != inferer.sampling_rate {
+            warn!(
+                "`Synthesizer::render` is resampling from {} Hz to {} Hz. \
+                 Resampling each slice independently may cause discontinuities at slice boundaries.",
+                inferer.sampling_rate, options.output_sampling_rate,
+            );
+        }
+        let mut wave = inferer.render_wave(audio).await?;
+        Ok(PcmEncoder::new(options, inferer.sampling_rate, wave.len())
+            .encode(wave.as_slice_mut().unwrap(), true))
     }
 
     async fn synthesis(
@@ -753,7 +760,7 @@ trait AsInner {
         // 一貫性の観点から、推論を行わない場合でも`StyleNotFound`エラーが出るようにする。
         let inferer = self.inferer::<FrameDecodeDomain>(style_id)?;
 
-        let wave = &if frame_phonemes.is_empty() && f0s.is_empty() && volumes.is_empty() {
+        let mut wave = if frame_phonemes.is_empty() && f0s.is_empty() && volumes.is_empty() {
             vec![]
         } else {
             inferer
@@ -776,11 +783,9 @@ trait AsInner {
                 .into_vec()
         };
 
-        Ok(wav_from_s16le(
-            &to_s16le_pcm(wave, frame_audio_query.pcm_options()),
-            frame_audio_query.output_sampling_rate.get().get(),
-            frame_audio_query.output_stereo,
-        ))
+        Ok(frame_audio_query
+            .pcm_options()
+            .to_wav(&mut wave, inferer.sampling_rate))
     }
 
     fn inferer<Ds: InferenceDomainCandidates>(
@@ -960,7 +965,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         let DecoderFeature { f0, phoneme } =
             audio_query.decoder_feature(options.enable_interrogative_upspeak);
         let length = f0.len();
-        let wave = &self
+        let mut wave = self
             .decode(
                 length,
                 PhonemeCode::num_phoneme(),
@@ -969,11 +974,9 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                 options.cancellable,
             )
             .await?;
-        Ok(wav_from_s16le(
-            &to_s16le_pcm(wave, audio_query.pcm_options()),
-            audio_query.output_sampling_rate.get().get(),
-            audio_query.output_stereo,
-        ))
+        Ok(audio_query
+            .pcm_options()
+            .to_wav(&mut wave, self.sampling_rate()))
     }
 
     /// モデル`predict_duration`を実行して、出力をチェックする。
@@ -1162,23 +1165,10 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
     }
 
     /// `audio.style_id()`は使わない。
-    async fn render(&self, audio: AudioFeatureSlice<'_>) -> crate::Result<Vec<u8>> {
-        // TODO: 44.1kHzなどの対応
-        let spec = audio.segment_with_margin().to_owned();
-        let RenderAudioSegmentOutput {
-            wave: wave_with_margin,
-        } = self
-            .run(
-                |_| RenderAudioSegmentInput { spec },
-                A::DEFAULT_HEAVY_INFERENCE_CANCELLABLE, // TODO: 外部から指定可能にする
-            )
-            .await?;
-        let wave = trim_margin_from_wave(wave_with_margin);
-        Ok(to_s16le_pcm(
-            wave.as_slice()
-                .expect("`trim_margin_from_wave` should just trim an array"),
-            audio.pcm_options(),
-        ))
+    async fn render_wave(&self, audio: AudioFeatureSlice<'_>) -> crate::Result<Array1<f32>> {
+        self.render_audio_segment(audio.segment_with_margin().to_owned())
+            .await
+            .map(trim_margin_from_wave)
     }
 
     /// モデル`generate_full_intermediate`の実行と、その前後の処理を行う。
@@ -1458,7 +1448,8 @@ struct SynthesisStreamInner<'a, A> {
     audio_feature: Arc<AudioFeature>,
     cursor: iter::StepBy<std::ops::Range<usize>>,
     header: Option<Box<[u8; WAV_PREFIX_LEN]>>,
-    pending_pcm: Option<BoxSyncFuture<'static, crate::Result<Vec<u8>>>>,
+    encoder: SyncWrapper<PcmEncoder>,
+    pending_wave: Option<BoxSyncFuture<'static, crate::Result<Array1<f32>>>>,
     // TODO: 次の破壊的変更リリースで消す
     _marker: PhantomData<&'a ()>,
 }
@@ -1492,22 +1483,18 @@ impl<'a, A: AsyncExt> SynthesisStreamInner<'a, A> {
         let full_frames = audio_feature.len();
         let render_frames = full_frames - offset_frames;
         let render_wave_length = render_frames * WAVE_SAMPLES_PER_FRAME;
-        let output_sampling_rate = audio_query.output_sampling_rate.get().get();
-        let output_stereo = audio_query.output_stereo;
-        let num_channels: u16 = if output_stereo { 2 } else { 1 };
-        let repeat_count: u32 =
-            (output_sampling_rate / DEFAULT_SAMPLING_RATE) * num_channels as u32;
-        let render_pcm_length = (render_wave_length as u32 * repeat_count * 2) as usize;
+        let encoder = PcmEncoder::new(
+            audio_query.pcm_options(),
+            inferer.sampling_rate,
+            render_wave_length,
+        );
         Ok(Self {
             inferer,
             audio_feature: audio_feature.into(),
             cursor: (offset_frames..full_frames).step_by(segment_frames.get()),
-            header: Some(Box::new(s16le_wav_prefix(
-                render_pcm_length,
-                output_sampling_rate,
-                output_stereo,
-            ))),
-            pending_pcm: None,
+            header: Some(Box::new(encoder.wav_header())),
+            encoder: SyncWrapper::new(encoder),
+            pending_wave: None,
             _marker: PhantomData,
         })
     }
@@ -1520,7 +1507,8 @@ impl<A> SynthesisStreamInner<'_, A> {
             audio_feature,
             cursor,
             header,
-            pending_pcm,
+            encoder,
+            pending_wave,
             _marker: _,
         } = self;
         SynthesisStreamInner {
@@ -1528,7 +1516,8 @@ impl<A> SynthesisStreamInner<'_, A> {
             audio_feature,
             cursor,
             header,
-            pending_pcm,
+            encoder,
+            pending_wave,
             _marker: PhantomData,
         }
     }
@@ -1551,8 +1540,8 @@ impl<A: Async> Debug for SynthesisStreamInner<'_, A> {
             .field("cursor", &self.cursor)
             .field("header", &self.header)
             .field(
-                "pending_pcm",
-                &self.pending_pcm.as_ref().map(|_| format_args!("_")),
+                "pending_wave",
+                &self.pending_wave.as_ref().map(|_| format_args!("_")),
             )
             .finish()
     }
@@ -1571,16 +1560,19 @@ impl<A: AsyncExt> Stream for SynthesisStreamInner<'_, A> {
         if let Some(header) = self.header.take() {
             return Poll::Ready(Some(Ok(<[_]>::into_vec(header))));
         }
-        // 処理中のPCMデータがあればそれをpollする
-        if let Some(pending) = &mut self.pending_pcm {
+        // 推論に成功したときだけリサンプラーとカーソルを進める。
+        if let Some(pending) = &mut self.pending_wave {
             let result = ready!(pending.poll(cx));
-            // 処理が完了しているので結果を返す
-            self.pending_pcm = None;
-            let pcm = match result {
-                Ok(pcm) => pcm,
+            self.pending_wave = None;
+            let mut wave = match result {
+                Ok(wave) => wave,
                 Err(err) => return Poll::Ready(Some(Err(err))),
             };
-            // PCMデータの生成に成功したのでカーソルをひとつ進める
+            let last = self.cursor.len() == 1;
+            let pcm = self
+                .encoder
+                .get_mut()
+                .encode(wave.as_slice_mut().unwrap(), last);
             self.cursor.next();
             return Poll::Ready(Some(Ok(pcm)));
         }
@@ -1595,8 +1587,8 @@ impl<A: AsyncExt> Stream for SynthesisStreamInner<'_, A> {
                 let inferer = self.inferer.clone();
                 let audio_feature = self.audio_feature.clone();
                 let range = start_frame..end_frame;
-                self.pending_pcm = Some(Box::pin(SyncFuture::new(async move {
-                    inferer.render(audio_feature.slice(range)).await
+                self.pending_wave = Some(Box::pin(SyncFuture::new(async move {
+                    inferer.render_wave(audio_feature.slice(range)).await
                 })));
                 cx.waker().wake_by_ref();
                 Poll::Pending
@@ -1845,6 +1837,10 @@ pub(crate) mod blocking {
         }
 
         /// 中間表現から16bit PCMで音声波形を生成する。
+        ///
+        /// 出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
+        /// 区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は
+        /// [`streaming_synthesis`](Self::streaming_synthesis)を推奨する。
         #[cfg_attr(doc, doc(alias = "voicevox_synthesizer_render"))]
         pub fn render<'a>(
             &self,
@@ -2034,15 +2030,10 @@ pub(crate) mod blocking {
         ///     waveadapter::header::read_wav_header(Cursor::new(wav_header))
         ///         .expect("the pre-PCM part has enough information for `waveadapter::WavParams`");
         ///
-        /// if query.output_sampling_rate.get().get() == 24000 {
-        ///     assert_eq!(
-        ///         (frame_length
-        ///             * (24000. / FRAME_RATE) as usize
-        ///             * if query.output_stereo { 2 } else { 1 }
-        ///             * mem::size_of::<i16>()) as u64,
-        ///         data_length,
-        ///     );
-        /// }
+        /// let rate = f64::from(query.output_sampling_rate.get().get());
+        /// let samples = (frame_length as f64 * rate / FRAME_RATE).round() as u64;
+        /// let channels = if query.output_stereo { 2 } else { 1 };
+        /// assert_eq!(samples * channels * mem::size_of::<i16>() as u64, data_length);
         /// #
         /// # Ok(())
         /// # }
@@ -2925,6 +2916,8 @@ pub(crate) mod blocking {
 
         /// 一度に合成する音声の長さ。単位は秒。
         ///
+        /// リサンプリング時には、フィルタの遅延により区間ごとの出力の長さが前後する。
+        ///
         /// <code>[segment_length] * [FRAME_RATE]</code>が`0.5`を超えていなければ[実行]時にパニックする。
         ///
         /// [FRAME_RATE]: crate::FRAME_RATE
@@ -3179,6 +3172,10 @@ pub(crate) mod nonblocking {
         }
 
         /// 中間表現から16bit PCMで音声波形を生成する。
+        ///
+        /// 出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
+        /// 区間ごとにリサンプリングすると継ぎ目で音が途切れることがあるため、分割して合成する場合は
+        /// [`streaming_synthesis`](Self::streaming_synthesis)を推奨する。
         pub async fn render(
             &self,
             audio: impl Into<AudioFeatureSlice<'_>>,
@@ -3370,15 +3367,10 @@ pub(crate) mod nonblocking {
         ///     waveadapter::header::read_wav_header(Cursor::new(wav_header))
         ///         .expect("the pre-PCM part has enough information for `waveadapter::WavParams`");
         ///
-        /// if query.output_sampling_rate.get().get() == 24000 {
-        ///     assert_eq!(
-        ///         (frame_length
-        ///             * (24000. / FRAME_RATE) as usize
-        ///             * if query.output_stereo { 2 } else { 1 }
-        ///             * mem::size_of::<i16>()) as u64,
-        ///         data_length,
-        ///     );
-        /// }
+        /// let rate = f64::from(query.output_sampling_rate.get().get());
+        /// let samples = (frame_length as f64 * rate / FRAME_RATE).round() as u64;
+        /// let channels = if query.output_stereo { 2 } else { 1 };
+        /// assert_eq!(samples * channels * mem::size_of::<i16>() as u64, data_length);
         /// #
         /// # Ok(())
         /// # }
@@ -4126,6 +4118,8 @@ pub(crate) mod nonblocking {
 
         /// 一度に合成する音声の長さ。単位は秒。
         ///
+        /// リサンプリング時には、フィルタの遅延により区間ごとの出力の長さが前後する。
+        ///
         /// <code>[segment_length] * [FRAME_RATE]</code>が`0.5`を超えていなければ[実行]時にパニックする。
         ///
         /// [FRAME_RATE]: crate::FRAME_RATE
@@ -4265,7 +4259,8 @@ mod tests {
 
     use super::{AccelerationMode, AsInner as _, DEFAULT_HEAVY_INFERENCE_CANCELLABLE};
     use crate::{
-        AccentPhrase, FramePhoneme, Note, NoteId, Score, StyleId,
+        AccentPhrase, AudioQuery, FRAME_RATE, FramePhoneme, Note, NoteId, SamplingRate, Score,
+        StyleId,
         core::infer::domains::{
             FrameDecodeDomain, SingingTeacherDomain, StreamingTalkDomain, TalkDomain,
         },
@@ -5170,6 +5165,21 @@ mod tests {
             wav.len() as u64,
         );
 
+        let mut query = frame_audio_query;
+        query.output_sampling_rate = SamplingRate::new(12000).unwrap();
+        let wav = synthesizer
+            .frame_synthesis(&query, 3000.into())
+            .perform()
+            .await
+            .unwrap();
+        assert_eq!(
+            wav.len(),
+            WAV_PREFIX_LEN + num_total_frames * WAVE_SAMPLES_PER_FRAME
+        );
+        let params = waveadapter::header::read_wav_header(Cursor::new(wav)).unwrap();
+        assert_eq!(params.fmt.sample_rate, 12000);
+        assert_eq!(params.data_length, wav_params.data_length / 2);
+
         fn note(id: &str, key: Option<u8>, frame_length: u32, lyric: &str) -> Note {
             Note {
                 id: Some(NoteId(id.into())),
@@ -5225,6 +5235,43 @@ mod tests {
         );
 
         assert_eq!(expected_wav, actual_wav);
+    }
+
+    #[test]
+    fn resampled_render_and_stream_with_offset() -> anyhow::Result<()> {
+        let synthesizer = super::blocking::Synthesizer::builder(
+            crate::blocking::Onnxruntime::from_test_util_data()?,
+        )
+        .acceleration_mode(AccelerationMode::Cpu)
+        .cpu_num_threads(1)
+        .build()?;
+        synthesizer
+            .load_voice_model(&crate::blocking::VoiceModelFile::sample()?)
+            .perform()?;
+        let style = StyleId(302);
+        let mut query = AudioQuery::from_accent_phrases(vec![]);
+        query.output_sampling_rate = SamplingRate::new(44100)?;
+        query.output_stereo = true;
+
+        let feature = synthesizer.create_audio_feature(&query, style).perform()?;
+        let wav = synthesizer.synthesis(&query, style).perform()?;
+        assert_eq!(synthesizer.render(&feature)?, &wav[WAV_PREFIX_LEN..]);
+
+        // 1フレームが470.4サンプルになる。区間ごとに丸めると長さが合わない。
+        let mut stream = synthesizer
+            .streaming_synthesis(&query, style)
+            .start_offset(1. / FRAME_RATE)
+            .segment_length(1. / FRAME_RATE)
+            .perform()?;
+        let params = waveadapter::header::read_wav_header(Cursor::new(stream.next().unwrap()?))?;
+        let expected = ((feature.len() - 1) as f64 * 44100. / FRAME_RATE).round() as u64 * 4;
+        assert_eq!(params.data_length, expected);
+        let first = stream.next().unwrap()?;
+        assert!(!first.is_empty());
+        let rest = stream.into_static().collect::<crate::Result<Vec<_>>>()?;
+        assert_eq!(rest.len(), feature.len() - 2);
+        assert_eq!((first.len() + rest.concat().len()) as u64, expected);
+        Ok(())
     }
 
     #[rstest]

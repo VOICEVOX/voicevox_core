@@ -836,11 +836,6 @@ pub unsafe extern "C" fn voicevox_audio_query_frame_length(
 /// - `accent_phrases`の要素のうちいずれかが、 ::voicevox_accent_phrase_validate でエラーになる。
 ///
 /// [Rust APIの`AudioQuery`型]: ../rust_api/voicevox_core/struct.AudioQuery.html
-/// [#762]: https://github.com/VOICEVOX/voicevox_core/issues/762
-///
-/// 次の状態に対しては警告のログを出す。将来的にはエラーになる予定。
-///
-/// - `outputSamplingRate`が`24000`以外の値（将来的に解消予定。cf. [#762]）。
 ///
 /// @param [in] audio_query_json `AudioQuery`型のJSON
 ///
@@ -982,10 +977,6 @@ pub unsafe extern "C" fn voicevox_note_validate(note_json: *const c_char) -> Voi
 /// - [Rust APIの`FrameAudioQuery`型]としてデシリアライズ不可、もしくはJSONとして不正。
 ///
 /// [Rust APIの`FrameAudioQuery`型]: ../rust_api/voicevox_core/struct.FrameAudioQuery.html
-///
-/// 次の状態に対しては警告のログを出す。将来的にはエラーになる予定。
-///
-/// - `outputSamplingRate`が`24000`以外の値（将来的に解消予定）。
 ///
 /// @param [in] frame_audio_query_json `FrameAudioQuery`型のJSON
 ///
@@ -2210,6 +2201,9 @@ pub unsafe extern "C" fn voicevox_audio_feature_slice_slice(
 // FIXME: voicevox_bytes_freeをvoicevox_bytes_freeに改名
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// ::VoicevoxAudioFeatureSlice から、16bit PCMで音声波形を生成する。
+///
+/// 出力サンプリングレートが音声モデルのものと異なる場合、警告を出してリサンプリングする。
+/// 区間ごとにリサンプリングすると継ぎ目で音が途切れることがある。
 ///
 /// 生成されたPCMデータが`0`バイトのとき、`output_pcm_length`には`0`が、`output_pcm`には ::voicevox_empty_bytes が書き込まれる。
 ///

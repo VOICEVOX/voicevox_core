@@ -2,6 +2,7 @@ use std::{
     collections::BTreeSet,
     fmt::{self, Debug, Display},
     marker::PhantomData,
+    num::NonZero,
 };
 
 use duplicate::{duplicate, duplicate_item};
@@ -17,6 +18,7 @@ use crate::{
         ApiNameInErrorMessages, ApiNamesInErrorMessages, ErrorRepr, LoadModelError,
         LoadModelErrorKind, LoadModelResult,
     },
+    frame::DEFAULT_SAMPLING_RATE,
 };
 
 use super::{
@@ -234,6 +236,7 @@ impl<R: InferenceRuntime> LoadedModels<R> {
                         Inferer {
                             session_set: session_set.clone(),
                             inner_voice_id,
+                            sampling_rate: DEFAULT_SAMPLING_RATE,
                             _marker: PhantomData,
                         }
                     })
@@ -449,12 +452,24 @@ pub(crate) enum MaybeLegacyInferer<A, R: InferenceRuntime, D1: InferenceDomain, 
     Modern(Inferer<A, R, D2>),
 }
 
+impl<A, R: InferenceRuntime, D1: InferenceDomain, D2: InferenceDomain>
+    MaybeLegacyInferer<A, R, D1, D2>
+{
+    pub(crate) fn sampling_rate(&self) -> NonZero<u32> {
+        match self {
+            Self::Legacy(inferer) => inferer.sampling_rate,
+            Self::Modern(inferer) => inferer.sampling_rate,
+        }
+    }
+}
+
 #[derive(Educe, derive_more::Debug)]
 #[educe(Clone)]
 pub(crate) struct Inferer<A, R: InferenceRuntime, D: InferenceDomain> {
     #[debug("_")]
     session_set: InferenceSessionSet<R, D>,
     inner_voice_id: InnerVoiceId,
+    pub(crate) sampling_rate: NonZero<u32>,
     #[debug(ignore)]
     _marker: PhantomData<fn(A) -> A>,
 }
