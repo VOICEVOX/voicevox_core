@@ -69,7 +69,7 @@ use crate::{
         },
     },
     error::ErrorRepr,
-    frame::WAVE_SAMPLES_PER_FRAME,
+    frame::{DEFAULT_SAMPLING_RATE, WAVE_SAMPLES_PER_FRAME},
     future::FutureExt as _,
     numerics::positive_finite_f32,
 };
@@ -1092,6 +1092,11 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
     ) -> crate::Result<Vec<f32>> {
         match self {
             Self::Legacy(inferer) => {
+                if inferer.sampling_rate != DEFAULT_SAMPLING_RATE {
+                    // 現時点ではここに到達することはないはず。
+                    // なお、もし解消を試みるならまず`WAVE_SAMPLES_PER_FRAME`を解体しなければならない。
+                    unimplemented!("must be {DEFAULT_SAMPLING_RATE} Hz for now");
+                }
                 let (length_with_padding, f0_with_padding, phoneme_with_padding) =
                     pad_decoder_feature(
                         f0,
@@ -1255,6 +1260,11 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
 
     /// モデル`render_audio_segment`を実行する。
     async fn render_audio_segment(&self, spec: Array2<f32>) -> crate::Result<Array1<f32>> {
+        if self.sampling_rate != DEFAULT_SAMPLING_RATE {
+            // 現時点ではここに到達することはないはず。
+            // なお、もし解消を試みるならまず`WAVE_SAMPLES_PER_FRAME`を解体しなければならない。
+            unimplemented!("must be {DEFAULT_SAMPLING_RATE} Hz for now");
+        }
         let RenderAudioSegmentOutput { wave } = self
             .run(
                 |_| RenderAudioSegmentInput { spec },
