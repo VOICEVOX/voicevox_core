@@ -14,7 +14,7 @@ use ref_cast::{RefCastCustom, ref_cast_custom};
 
 use crate::{
     StyleId, assert::assert_send_sync, core::adjust::MARGIN, dim::AUDIO_FEATURE_BINS,
-    engine::PcmOptions,
+    engine::resample::PcmOptions,
 };
 
 /// 音声の中間表現。
@@ -421,7 +421,7 @@ mod tests {
     use itertools::{chain, iproduct};
     use pretty_assertions::assert_eq;
 
-    use crate::{core::adjust::MARGIN, dim::AUDIO_FEATURE_BINS, engine::PcmOptions};
+    use crate::{core::adjust::MARGIN, dim::AUDIO_FEATURE_BINS, engine::resample::PcmOptions};
 
     use super::{AudioFeature, AudioFeatureOutOfBoundsError, AudioFeatureSliceExt as _};
 

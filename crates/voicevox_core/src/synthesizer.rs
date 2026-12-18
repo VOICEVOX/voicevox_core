@@ -54,8 +54,9 @@ use crate::{
     },
     dim::AUDIO_FEATURE_BINS,
     engine::{
-        IteratorExt as _, PcmEncoder, PhonemeCode, WAV_PREFIX_LEN,
+        IteratorExt as _, PhonemeCode, WAV_PREFIX_LEN,
         audio_length::AudioSegmentation,
+        resample::PcmEncoder,
         song::{
             self,
             interpret::{ConsonantLengthsFeature, PhonemeFeature, SfDecoderFeature},
