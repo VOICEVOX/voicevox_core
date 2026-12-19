@@ -2041,7 +2041,7 @@ pub(crate) mod blocking {
         /// // WAVデータ先頭部分の中身を見る場合
         /// let wav_header = _wav_header;
         ///
-        /// use std::{io::Cursor, mem};
+        /// use std::io::Cursor;
         ///
         /// use waveadapter::WavParams;
         ///
@@ -2049,10 +2049,14 @@ pub(crate) mod blocking {
         ///     waveadapter::header::read_wav_header(Cursor::new(wav_header))
         ///         .expect("the pre-PCM part has enough information for `waveadapter::WavParams`");
         ///
-        /// let rate = f64::from(query.output_sampling_rate.get().get());
-        /// let samples = (frame_length as f64 * rate / FRAME_RATE).round() as u64;
-        /// let channels = if query.output_stereo { 2 } else { 1 };
-        /// assert_eq!(samples * channels * mem::size_of::<i16>() as u64, data_length);
+        /// assert_eq!(
+        ///     (frame_length as f64 * f64::from(query.output_sampling_rate.get().get())
+        ///         / FRAME_RATE)
+        ///         .round() as u64
+        ///         * if query.output_stereo { 2 } else { 1 }
+        ///         * size_of::<i16>() as u64,
+        ///     data_length,
+        /// );
         /// #
         /// # Ok(())
         /// # }
@@ -2935,8 +2939,6 @@ pub(crate) mod blocking {
 
         /// 一度に合成する音声の長さ。単位は秒。
         ///
-        /// リサンプリング時には、フィルタの遅延により区間ごとの出力の長さが前後する。
-        ///
         /// <code>[segment_length] * [FRAME_RATE]</code>が`0.5`を超えていなければ[実行]時にパニックする。
         ///
         /// [FRAME_RATE]: crate::FRAME_RATE
@@ -3384,7 +3386,7 @@ pub(crate) mod nonblocking {
         /// // WAVデータ先頭部分の中身を見る場合
         /// let wav_header = _wav_header;
         ///
-        /// use std::{io::Cursor, mem};
+        /// use std::io::Cursor;
         ///
         /// use waveadapter::WavParams;
         ///
@@ -3392,10 +3394,14 @@ pub(crate) mod nonblocking {
         ///     waveadapter::header::read_wav_header(Cursor::new(wav_header))
         ///         .expect("the pre-PCM part has enough information for `waveadapter::WavParams`");
         ///
-        /// let rate = f64::from(query.output_sampling_rate.get().get());
-        /// let samples = (frame_length as f64 * rate / FRAME_RATE).round() as u64;
-        /// let channels = if query.output_stereo { 2 } else { 1 };
-        /// assert_eq!(samples * channels * mem::size_of::<i16>() as u64, data_length);
+        /// assert_eq!(
+        ///     (frame_length as f64 * f64::from(query.output_sampling_rate.get().get())
+        ///         / FRAME_RATE)
+        ///         .round() as u64
+        ///         * if query.output_stereo { 2 } else { 1 }
+        ///         * size_of::<i16>() as u64,
+        ///     data_length,
+        /// );
         /// #
         /// # Ok(())
         /// # }
@@ -4142,8 +4148,6 @@ pub(crate) mod nonblocking {
         }
 
         /// 一度に合成する音声の長さ。単位は秒。
-        ///
-        /// リサンプリング時には、フィルタの遅延により区間ごとの出力の長さが前後する。
         ///
         /// <code>[segment_length] * [FRAME_RATE]</code>が`0.5`を超えていなければ[実行]時にパニックする。
         ///
