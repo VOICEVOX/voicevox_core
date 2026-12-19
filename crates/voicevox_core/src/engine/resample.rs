@@ -1,12 +1,13 @@
-use std::num::NonZero;
+use std::{marker::PhantomData, num::NonZero};
 
+use ndarray::Array1;
 use rubato::{
     FixedAsync, Resampler as _, Resizable as _, SincInterpolationParameters,
     audioadapter_buffers::direct::InterleavedSlice,
 };
 use typed_floats::PositiveFinite;
 
-use crate::FrameAudioQuery;
+use crate::{FrameAudioQuery, asyncs::Async};
 
 use super::talk::ValidatedAudioQuery;
 
@@ -31,29 +32,27 @@ impl PcmOptions {
 }
 
 /// モノラル波形を区間ごとに受け取り、連続した16bit PCMに変換する。
-pub(crate) struct PcmEncoder {
+pub(crate) struct PcmEncoder<A> {
     pub(super) options: PcmOptions,
     output_len: usize,
+    ratio: f64,
     resampler: Option<Box<Resampler>>,
+    _marker: PhantomData<fn(A) -> A>,
 }
 
-impl PcmEncoder {
+impl<A: Async> PcmEncoder<A> {
     pub(crate) fn new(options: PcmOptions, sampling_rate: NonZero<u32>, wave_len: usize) -> Self {
         let input = sampling_rate.get();
         let output = options.output_sampling_rate.get();
         // ENGINEと同様、区間ごとの丸め誤差が累積しないように全体で一度だけ四捨五入する。
         let output_len = ((wave_len as u128 * u128::from(output) + u128::from(input / 2))
             / u128::from(input)) as usize;
-        let resampler = (input != output && output_len != 0).then(|| {
-            Box::new(Resampler::new(
-                f64::from(output) / f64::from(input),
-                output_len,
-            ))
-        });
         Self {
             options,
             output_len,
-            resampler,
+            ratio: f64::from(output) / f64::from(input),
+            resampler: None,
+            _marker: PhantomData,
         }
     }
 
@@ -61,15 +60,17 @@ impl PcmEncoder {
         self.output_len * self.options.bytes_per_sample()
     }
 
-    pub(crate) fn encode(&mut self, wave: &mut [f32], last: bool) -> Vec<u8> {
-        let capacity = match &self.resampler {
-            None => wave.len(),
-            Some(r) if last => r.remaining,
-            Some(r) => (wave.len() as f64 * r.inner.resample_ratio()).ceil() as usize,
-        };
-        let mut pcm = Vec::with_capacity(capacity * self.options.bytes_per_sample());
-        self.append_pcm(wave, last, &mut pcm);
-        pcm
+    pub(crate) async fn encode(mut self, mut wave: Array1<f32>, last: bool) -> (Self, Vec<u8>) {
+        A::unblock(move || {
+            let capacity = match &self.resampler {
+                Some(r) if last => r.remaining,
+                _ => (wave.len() as f64 * self.ratio).ceil() as usize,
+            };
+            let mut pcm = Vec::with_capacity(capacity * self.options.bytes_per_sample());
+            self.append_pcm(wave.as_slice_mut().unwrap(), last, &mut pcm);
+            (self, pcm)
+        })
+        .await
     }
 
     pub(super) fn append_pcm(&mut self, wave: &mut [f32], last: bool, pcm: &mut Vec<u8>) {
@@ -93,10 +94,13 @@ impl PcmEncoder {
                 }
             }
         };
-        if let Some(resampler) = &mut self.resampler {
-            resampler.process(wave, last, write);
-        } else {
+        if self.ratio == 1. {
             write(wave);
+        } else {
+            // フィルタの生成も最初の区間の `A::unblock` 内で行う。
+            self.resampler
+                .get_or_insert_with(|| Box::new(Resampler::new(self.ratio, self.output_len)))
+                .process(wave, last, write);
         }
     }
 }
@@ -200,7 +204,11 @@ mod tests {
 
     use super::{PcmEncoder, PcmOptions};
     use crate::{
-        engine::WAV_PREFIX_LEN, frame::DEFAULT_SAMPLING_RATE, numerics::positive_finite_f32,
+        asyncs::{BlockingThreadPool, SingleTasked},
+        engine::WAV_PREFIX_LEN,
+        frame::DEFAULT_SAMPLING_RATE,
+        future::FutureExt as _,
+        numerics::positive_finite_f32,
     };
 
     fn options(rate: u32, stereo: bool) -> PcmOptions {
@@ -213,8 +221,10 @@ mod tests {
 
     #[test]
     fn same_rate_preserves_pcm_conversion() {
-        let mut wave = [-3., -1., 0., 1., 3.];
-        let wav = options(24000, false).to_wav(&mut wave, DEFAULT_SAMPLING_RATE);
+        let wave = vec![-3., -1., 0., 1., 3.];
+        let wav = options(24000, false)
+            .to_wav::<SingleTasked>(wave, DEFAULT_SAMPLING_RATE)
+            .block_on();
         let expected = [-32767i16, -16383, 0, 16383, 32767].map(i16::to_le_bytes);
         assert_eq!(&wav[WAV_PREFIX_LEN..], expected.as_flattened());
     }
@@ -226,19 +236,25 @@ mod tests {
     #[case(48000, 8704)]
     fn resampling_across_segments(#[case] rate: u32, #[case] samples: usize) {
         let options = options(rate, true);
-        let mut wave: Vec<_> = (0..17 * 256)
+        let wave: Vec<_> = (0..17 * 256)
             .map(|i| (TAU * 1000. * i as f64 / 24000.).sin() as f32)
             .collect();
-        let expected = options.to_wav(&mut wave.clone(), DEFAULT_SAMPLING_RATE);
-        let mut encoder = PcmEncoder::new(options, DEFAULT_SAMPLING_RATE, wave.len());
+        let mut encoder =
+            PcmEncoder::<BlockingThreadPool>::new(options, DEFAULT_SAMPLING_RATE, wave.len());
         let mut wav = encoder.wav_header().to_vec();
-        let mut segments = wave.chunks_mut(2 * 256);
+        let mut segments = wave.chunks(2 * 256);
         while let Some(segment) = segments.next() {
-            let pcm = encoder.encode(segment, segments.len() == 0);
+            let (next, pcm) = encoder
+                .encode(ndarray::arr1(segment), segments.len() == 0)
+                .block_on();
+            encoder = next;
             assert!(!pcm.is_empty());
             wav.extend(pcm);
         }
 
+        let expected = options
+            .to_wav::<SingleTasked>(wave, DEFAULT_SAMPLING_RATE)
+            .block_on();
         assert_eq!(wav, expected);
         let params = waveadapter::header::read_wav_header(Cursor::new(&wav)).unwrap();
         assert_eq!(params.fmt.sample_rate, rate);
@@ -266,10 +282,12 @@ mod tests {
         #[case] output: u32,
         #[case] frequency: f64,
     ) {
-        let mut wave: Vec<_> = (0..2048)
+        let wave: Vec<_> = (0..2048)
             .map(|i| (TAU * frequency * i as f64 / input as f64).sin() as f32)
             .collect();
-        let wav = options(output, false).to_wav(&mut wave, NonZero::new(input).unwrap());
+        let wav = options(output, false)
+            .to_wav::<SingleTasked>(wave, NonZero::new(input).unwrap())
+            .block_on();
         let pcm = &wav[WAV_PREFIX_LEN..];
         assert_eq!(
             pcm.len(),
@@ -286,7 +304,9 @@ mod tests {
     #[test]
     fn short_and_empty_waves() {
         for (len, expected) in [(0, 0), (1, 1), (3, 2)] {
-            let wav = options(12000, false).to_wav(&mut vec![1.; len], DEFAULT_SAMPLING_RATE);
+            let wav = options(12000, false)
+                .to_wav::<SingleTasked>(vec![1.; len], DEFAULT_SAMPLING_RATE)
+                .block_on();
             assert_eq!(wav.len(), WAV_PREFIX_LEN + expected * 2);
         }
     }

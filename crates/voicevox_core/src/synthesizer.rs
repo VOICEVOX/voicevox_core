@@ -184,33 +184,6 @@ struct LoadVoiceModelOptions {
     on_existing: OnExistingVoiceModelId,
 }
 
-trait AsyncExt: infer::AsyncExt {
-    async fn unblock<T, F>(f: F) -> T
-    where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static;
-}
-
-impl AsyncExt for SingleTasked {
-    async fn unblock<T, F>(f: F) -> T
-    where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static,
-    {
-        f()
-    }
-}
-
-impl AsyncExt for BlockingThreadPool {
-    async fn unblock<T, F>(f: F) -> T
-    where
-        F: FnOnce() -> T + Send + 'static,
-        T: Send + 'static,
-    {
-        ::blocking::unblock(f).await
-    }
-}
-
 #[derive(derive_more::Debug)]
 struct Inner<T, A: Async> {
     status: Arc<Status<crate::blocking::Onnxruntime>>,
@@ -259,7 +232,7 @@ impl<T: crate::nonblocking::TextAnalyzer> crate::blocking::TextAnalyzer for Assu
     }
 }
 
-impl<T, A: AsyncExt> Inner<T, A> {
+impl<T, A: infer::AsyncExt> Inner<T, A> {
     fn new(
         onnxruntime: &'static crate::blocking::Onnxruntime,
         text_analyzer: T,
@@ -373,7 +346,7 @@ impl<T, A: AsyncExt> Inner<T, A> {
 
 trait AsInner {
     type TextAnalyzer;
-    type Async: AsyncExt;
+    type Async: infer::AsyncExt;
     fn status(&self) -> &Arc<Status<crate::blocking::Onnxruntime>>;
     fn text_analyzer(&self) -> &Self::TextAnalyzer;
     fn use_gpu(&self) -> bool;
@@ -454,9 +427,10 @@ trait AsInner {
     async fn render(&self, audio: AudioFeatureSlice<'_>) -> crate::Result<Vec<u8>> {
         let inferer = self.inferer::<StreamingTalkDomain>(audio.style_id())?;
         let options = audio.pcm_options();
-        let mut wave = inferer.render_wave(audio).await?;
-        Ok(PcmEncoder::new(options, inferer.sampling_rate, wave.len())
-            .encode(wave.as_slice_mut().unwrap(), true))
+        let wave = inferer.render_wave(audio).await?;
+        let encoder = PcmEncoder::<Self::Async>::new(options, inferer.sampling_rate, wave.len());
+        let (_, pcm) = encoder.encode(wave, true).await;
+        Ok(pcm)
     }
 
     async fn synthesis(
@@ -763,7 +737,7 @@ trait AsInner {
         // 一貫性の観点から、推論を行わない場合でも`StyleNotFound`エラーが出るようにする。
         let inferer = self.inferer::<FrameDecodeDomain>(style_id)?;
 
-        let mut wave = if frame_phonemes.is_empty() && f0s.is_empty() && volumes.is_empty() {
+        let wave = if frame_phonemes.is_empty() && f0s.is_empty() && volumes.is_empty() {
             vec![]
         } else {
             inferer
@@ -788,7 +762,8 @@ trait AsInner {
 
         Ok(frame_audio_query
             .pcm_options()
-            .to_wav(&mut wave, inferer.sampling_rate))
+            .to_wav::<Self::Async>(wave, inferer.sampling_rate)
+            .await)
     }
 
     fn inferer<Ds: InferenceDomainCandidates>(
@@ -799,7 +774,7 @@ trait AsInner {
     }
 }
 
-impl<T, A: AsyncExt> AsInner for Inner<T, A> {
+impl<T, A: infer::AsyncExt> AsInner for Inner<T, A> {
     type TextAnalyzer = T;
     type Async = A;
 
@@ -816,7 +791,7 @@ impl<T, A: AsyncExt> AsInner for Inner<T, A> {
     }
 }
 
-impl<A: AsyncExt> AsInner for InnerRefWithoutTextAnalyzer<'_, A> {
+impl<A: infer::AsyncExt> AsInner for InnerRefWithoutTextAnalyzer<'_, A> {
     type TextAnalyzer = ();
     type Async = A;
 
@@ -968,7 +943,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         let DecoderFeature { f0, phoneme } =
             audio_query.decoder_feature(options.enable_interrogative_upspeak);
         let length = f0.len();
-        let mut wave = self
+        let wave = self
             .decode(
                 length,
                 PhonemeCode::num_phoneme(),
@@ -979,7 +954,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
             .await?;
         Ok(audio_query
             .pcm_options()
-            .to_wav(&mut wave, self.sampling_rate()))
+            .to_wav::<A>(wave, self.sampling_rate())
+            .await)
     }
 
     /// モデル`predict_duration`を実行して、出力をチェックする。
@@ -1461,15 +1437,17 @@ struct SynthesisStreamInner<'a, A> {
     audio_feature: Arc<AudioFeature>,
     cursor: iter::StepBy<std::ops::Range<usize>>,
     header: Option<Box<[u8; WAV_PREFIX_LEN]>>,
-    encoder: SyncWrapper<PcmEncoder>,
-    pending_wave: Option<BoxSyncFuture<'static, crate::Result<Array1<f32>>>>,
+    // 区間の処理中は `pending_pcm` がエンコーダを所有する。
+    encoder: Option<SyncWrapper<PcmEncoder<A>>>,
+    pending_pcm: Option<PendingPcm<A>>,
     // TODO: 次の破壊的変更リリースで消す
     _marker: PhantomData<&'a ()>,
 }
 
-type BoxSyncFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + Sync + 'a>>;
+type PendingPcm<A> =
+    Pin<Box<dyn Future<Output = (PcmEncoder<A>, crate::Result<Vec<u8>>)> + Send + Sync>>;
 
-impl<'a, A: AsyncExt> SynthesisStreamInner<'a, A> {
+impl<'a, A: infer::AsyncExt> SynthesisStreamInner<'a, A> {
     /// コンストラクトする。
     ///
     /// # Panics
@@ -1506,8 +1484,8 @@ impl<'a, A: AsyncExt> SynthesisStreamInner<'a, A> {
             audio_feature: audio_feature.into(),
             cursor: (offset_frames..full_frames).step_by(segment_frames.get()),
             header: Some(Box::new(encoder.wav_header())),
-            encoder: SyncWrapper::new(encoder),
-            pending_wave: None,
+            encoder: Some(SyncWrapper::new(encoder)),
+            pending_pcm: None,
             _marker: PhantomData,
         })
     }
@@ -1521,7 +1499,7 @@ impl<A> SynthesisStreamInner<'_, A> {
             cursor,
             header,
             encoder,
-            pending_wave,
+            pending_pcm,
             _marker: _,
         } = self;
         SynthesisStreamInner {
@@ -1530,7 +1508,7 @@ impl<A> SynthesisStreamInner<'_, A> {
             cursor,
             header,
             encoder,
-            pending_wave,
+            pending_pcm,
             _marker: PhantomData,
         }
     }
@@ -1553,14 +1531,14 @@ impl<A: Async> Debug for SynthesisStreamInner<'_, A> {
             .field("cursor", &self.cursor)
             .field("header", &self.header)
             .field(
-                "pending_wave",
-                &self.pending_wave.as_ref().map(|_| format_args!("_")),
+                "pending_pcm",
+                &self.pending_pcm.as_ref().map(|_| format_args!("_")),
             )
             .finish()
     }
 }
 
-impl<A: AsyncExt> Stream for SynthesisStreamInner<'_, A> {
+impl<A: infer::AsyncExt> Stream for SynthesisStreamInner<'_, A> {
     type Item = crate::Result<Vec<u8>>;
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -1573,21 +1551,15 @@ impl<A: AsyncExt> Stream for SynthesisStreamInner<'_, A> {
         if let Some(header) = self.header.take() {
             return Poll::Ready(Some(Ok(<[_]>::into_vec(header))));
         }
-        // 推論に成功したときだけリサンプラーとカーソルを進める。
-        if let Some(pending) = &mut self.pending_wave {
-            let result = ready!(pending.poll(cx));
-            self.pending_wave = None;
-            let mut wave = match result {
-                Ok(wave) => wave,
-                Err(err) => return Poll::Ready(Some(Err(err))),
-            };
-            let last = self.cursor.len() == 1;
-            let pcm = self
-                .encoder
-                .get_mut()
-                .encode(wave.as_slice_mut().unwrap(), last);
-            self.cursor.next();
-            return Poll::Ready(Some(Ok(pcm)));
+        if let Some(pending) = &mut self.pending_pcm {
+            let (encoder, result) = ready!(pending.poll(cx));
+            self.pending_pcm = None;
+            self.encoder = Some(SyncWrapper::new(encoder));
+            // 推論に成功したときだけリサンプラーとカーソルを進める。
+            if result.is_ok() {
+                self.cursor.next();
+            }
+            return Poll::Ready(Some(result));
         }
         // 終了するか次のPCMデータを生成する
         let mut tmp_cursor = self.cursor.clone();
@@ -1600,8 +1572,19 @@ impl<A: AsyncExt> Stream for SynthesisStreamInner<'_, A> {
                 let inferer = self.inferer.clone();
                 let audio_feature = self.audio_feature.clone();
                 let range = start_frame..end_frame;
-                self.pending_wave = Some(Box::pin(SyncFuture::new(async move {
-                    inferer.render_wave(audio_feature.slice(range)).await
+                let last = self.cursor.len() == 1;
+                let encoder = self
+                    .encoder
+                    .take()
+                    .expect("the encoder is available when no segment is pending")
+                    .into_inner();
+                self.pending_pcm = Some(Box::pin(SyncFuture::new(async move {
+                    let wave = match inferer.render_wave(audio_feature.slice(range)).await {
+                        Ok(wave) => wave,
+                        Err(err) => return (encoder, Err(err)),
+                    };
+                    let (encoder, pcm) = encoder.encode(wave, last).await;
+                    (encoder, Ok(pcm))
                 })));
                 cx.waker().wake_by_ref();
                 Poll::Pending
@@ -1610,7 +1593,7 @@ impl<A: AsyncExt> Stream for SynthesisStreamInner<'_, A> {
     }
 }
 
-impl<A: AsyncExt> FusedStream for SynthesisStreamInner<'_, A> {
+impl<A: infer::AsyncExt> FusedStream for SynthesisStreamInner<'_, A> {
     fn is_terminated(&self) -> bool {
         self.is_empty()
     }
@@ -5342,8 +5325,10 @@ mod tests {
     }
 
     #[rstest]
+    #[case(24000)]
+    #[case(44100)]
     #[tokio::test]
-    async fn nonblocking_streaming_synthesis_preserves_length_after_unload() {
+    async fn nonblocking_streaming_synthesis_preserves_length_after_unload(#[case] rate: u32) {
         let synthesizer = super::nonblocking::Synthesizer::builder(
             crate::nonblocking::Onnxruntime::from_test_util_data()
                 .await
@@ -5362,10 +5347,11 @@ mod tests {
         let model = &crate::nonblocking::VoiceModelFile::sample().await.unwrap();
         synthesizer.load_voice_model(model).perform().await.unwrap();
 
-        let audio_query = synthesizer
+        let mut audio_query = synthesizer
             .create_audio_query("これはテストです", StyleId::new(302))
             .await
             .unwrap();
+        audio_query.output_sampling_rate = SamplingRate::new(rate).unwrap();
 
         let without_division = synthesizer
             .synthesis(&audio_query, StyleId::new(302))

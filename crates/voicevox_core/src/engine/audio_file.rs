@@ -3,21 +3,30 @@ use std::{
     num::NonZero,
 };
 
+use crate::asyncs::Async;
+
 use super::resample::{PcmEncoder, PcmOptions};
 
 pub(crate) const WAV_PREFIX_LEN: usize = 44;
 
 impl PcmOptions {
-    pub(crate) fn to_wav(self, wave: &mut [f32], sampling_rate: NonZero<u32>) -> Vec<u8> {
-        let mut encoder = PcmEncoder::new(self, sampling_rate, wave.len());
-        let mut wav = Vec::with_capacity(WAV_PREFIX_LEN + encoder.pcm_len());
-        wav.extend_from_slice(&encoder.wav_header());
-        encoder.append_pcm(wave, true, &mut wav);
-        wav
+    pub(crate) async fn to_wav<A: Async>(
+        self,
+        mut wave: Vec<f32>,
+        sampling_rate: NonZero<u32>,
+    ) -> Vec<u8> {
+        A::unblock(move || {
+            let mut encoder = PcmEncoder::<A>::new(self, sampling_rate, wave.len());
+            let mut wav = Vec::with_capacity(WAV_PREFIX_LEN + encoder.pcm_len());
+            wav.extend_from_slice(&encoder.wav_header());
+            encoder.append_pcm(&mut wave, true, &mut wav);
+            wav
+        })
+        .await
     }
 }
 
-impl PcmEncoder {
+impl<A: Async> PcmEncoder<A> {
     pub(crate) fn wav_header(&self) -> [u8; WAV_PREFIX_LEN] {
         s16le_wav_prefix(
             self.pcm_len(),
