@@ -1,89 +1,34 @@
-use std::io::{Cursor, Write as _};
+use std::{
+    io::{Cursor, Write as _},
+    num::NonZero,
+};
 
-use typed_floats::PositiveFinite;
-
-use crate::{FrameAudioQuery, SamplingRate, frame::DEFAULT_SAMPLING_RATE};
-
-use super::talk::ValidatedAudioQuery;
+use super::resample::{PcmEncoder, PcmOptions};
 
 pub(crate) const WAV_PREFIX_LEN: usize = 44;
 
-pub(crate) fn to_s16le_pcm(wave: &[f32], options: PcmOptions) -> Vec<u8> {
-    let PcmOptions {
-        volume_scale,
-        output_sampling_rate,
-        output_stereo,
-    } = options;
-    let num_channels: u16 = if output_stereo { 2 } else { 1 };
-    let repeat_count: u32 =
-        (output_sampling_rate.get().get() / DEFAULT_SAMPLING_RATE) * num_channels as u32;
-    let bytes_size = wave.len() as u32 * repeat_count * 2;
-    let buf: Vec<u8> = Vec::with_capacity(bytes_size as usize);
-    let mut cur = Cursor::new(buf);
-
-    for value in wave {
-        let v = (value * volume_scale.get()).clamp(-1., 1.);
-        let data = (v * 0x7fff as f32) as i16;
-        for _ in 0..repeat_count {
-            cur.write_all(&data.to_le_bytes()).unwrap();
-        }
-    }
-
-    cur.into_inner()
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) struct PcmOptions {
-    volume_scale: PositiveFinite<f32>,
-    output_sampling_rate: SamplingRate,
-    output_stereo: bool,
-}
-
-#[cfg(test)]
 impl PcmOptions {
-    pub(crate) const DUMMY: Self = Self {
-        volume_scale: typed_floats::tf32::ZERO,
-        output_sampling_rate: SamplingRate::DEFAULT,
-        output_stereo: false,
-    };
-}
-
-impl ValidatedAudioQuery<'_> {
-    pub(crate) fn pcm_options(&self) -> PcmOptions {
-        let Self {
-            volume_scale,
-            output_sampling_rate,
-            output_stereo,
-            ..
-        } = *self;
-
-        PcmOptions {
-            volume_scale,
-            output_sampling_rate,
-            output_stereo,
-        }
+    pub(crate) fn to_wav(self, wave: &mut [f32], sampling_rate: NonZero<u32>) -> Vec<u8> {
+        let mut encoder = PcmEncoder::new(self, sampling_rate, wave.len());
+        let mut wav = Vec::with_capacity(WAV_PREFIX_LEN + encoder.pcm_len());
+        wav.extend_from_slice(&encoder.wav_header());
+        encoder.append_pcm(wave, true, &mut wav);
+        wav
     }
 }
 
-impl FrameAudioQuery {
-    pub(crate) fn pcm_options(&self) -> PcmOptions {
-        let Self {
-            volume_scale,
-            output_sampling_rate,
-            output_stereo,
-            ..
-        } = *self;
-
-        PcmOptions {
-            volume_scale,
-            output_sampling_rate,
-            output_stereo,
-        }
+impl PcmEncoder {
+    pub(crate) fn wav_header(&self) -> [u8; WAV_PREFIX_LEN] {
+        s16le_wav_prefix(
+            self.pcm_len(),
+            self.options.output_sampling_rate.get(),
+            self.options.output_stereo,
+        )
     }
 }
 
 /// 16bit PCMのバイト長に対応したWAVファイルの先頭部分を作成する。
-pub(crate) fn s16le_wav_prefix(
+fn s16le_wav_prefix(
     pcm_length: usize,
     sampling_rate: u32,
     is_stereo: bool,

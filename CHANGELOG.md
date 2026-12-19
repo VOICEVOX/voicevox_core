@@ -19,15 +19,19 @@
 
 ### Added
 
+- `AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に、1以上2³²-1以下の任意の値が設定できるようになります ([#1511])。
+    - これまでも24000の倍数を指定することでリサンプリングのような処理が行われていましたが、リサンプリングとしては適切ではありませんでした。これからは適切にリサンプルされます。
+    - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出ます。リサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
 - \[Java\] `Synthesizer::streamingSynthesis`と`SynthesisStream`が追加されます ([#1480], [#1505])。
 
 ### Changed
 
 - `Synthesizer`が並行に動作する仕組みを変えました。これにより、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます。詳細は`Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`の説明をご覧ください ([#1505])。
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
-- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505])。
+- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505], [#1511])。
     - \[削除\] `derive-getters@0.2`
     - \[追加\] `bytemuck@1`の`extern_crate_alloc`フィーチャ
+    - \[追加\] `rubato@5`: `^5.1.1`
 - \[Rust,Python\] `SynthesisStream`が元の`Synthesizer`の参照を丸ごと持たなくなります。Rust APIではシグネチャを保つために引き続きライフタイムパラメータを持ちますが、`into_static`というメソッドで`'static`にできます。これにより、`SynthesisStream`がまだ空ではない間に以下のことが可能になります ([#1505])。
     - 対象の音声モデルに対して`unload_voice_model`を行った後に、`SynthesisStream`での音声合成を続ける。以前は`StyleNotFound`エラーになっていました。
     - `Synthesizer`をデストラクト/クローズする。以前はRust APIの場合不可能で、Python APIの場合デッドロックを引き起こしていました。
@@ -1639,6 +1643,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1491]: https://github.com/VOICEVOX/voicevox_core/pull/1491
 [#1505]: https://github.com/VOICEVOX/voicevox_core/pull/1505
 [#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
+[#1511]: https://github.com/VOICEVOX/voicevox_core/pull/1511
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 
