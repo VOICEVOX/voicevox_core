@@ -1853,7 +1853,9 @@ VoicevoxResultCode voicevox_synthesizer_synthesis(const struct VoicevoxSynthesiz
  *
  * 生成した中間表現を解放するには ::voicevox_audio_feature_delete を使う。
  *
- * `audio_query_json`で指定した`AudioQuery`の`outputSamplingRate`が`24000`以外の値の場合`WARN`レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
+ * `audio_query_json`で指定した`AudioQuery`の`outputSamplingRate`が`24000`以外の値の場合`WARN`レベルのログを出す。
+ * ::voicevox_synthesizer_render
+ * は`outputSamplingRate`に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
  *
  * C APIには、区間をまたいでリサンプリングできる`streaming_synthesis`に相当する関数はまだない。
  *

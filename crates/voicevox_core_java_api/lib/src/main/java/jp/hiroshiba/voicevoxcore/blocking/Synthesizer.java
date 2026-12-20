@@ -307,8 +307,8 @@ public final class Synthesizer {
    * {@link AudioQuery} から音声合成用の中間表現を生成する。
    *
    * <p>{@link AudioQuery#outputSamplingRate audioQuery.outputSamplingRate}が{@code
-   * 24000}以外の値の場合{@code
-   * WARN}レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから{@code
+   * 24000}以外の値の場合{@code WARN}レベルのログを出す。{@link #render(AudioFeature.Slice) render}は{@code
+   * outputSamplingRate}に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから{@code
    * outputSamplingRate}を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは{@link
    * #streamingSynthesis}を使うこと。
    *

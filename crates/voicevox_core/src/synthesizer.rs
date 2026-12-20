@@ -1979,7 +1979,7 @@ pub(crate) mod blocking {
 
         /// AudioQueryから音声合成用の中間表現を生成する。
         ///
-        /// [`audio_query.output_sampling_rate`]が`24000`以外の値の場合[`WARN`]レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは[`streaming_synthesis`]を使うこと。
+        /// [`audio_query.output_sampling_rate`]が`24000`以外の値の場合[`WARN`]レベルのログを出す。[`render`]は`output_sampling_rate`に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは[`streaming_synthesis`]を使うこと。
         ///
         /// <div class="warning">
         ///   ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの<a
@@ -1988,6 +1988,7 @@ pub(crate) mod blocking {
         ///
         /// [`audio_query.output_sampling_rate`]: AudioQuery::output_sampling_rate
         /// [`WARN`]: tracing::Level::WARN
+        /// [`render`]: Self::render
         /// [`streaming_synthesis`]: Self::streaming_synthesis
         #[cfg_attr(doc, doc(alias = "voicevox_synthesizer_create_audio_feature"))]
         pub fn create_audio_feature<'a>(
@@ -3366,7 +3367,7 @@ pub(crate) mod nonblocking {
 
         /// AudioQueryから音声合成用の中間表現を生成する。
         ///
-        /// [`audio_query.output_sampling_rate`]が`24000`以外の値の場合[`WARN`]レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは[`streaming_synthesis`]を使うこと。
+        /// [`audio_query.output_sampling_rate`]が`24000`以外の値の場合[`WARN`]レベルのログを出す。[`render`]は`output_sampling_rate`に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは[`streaming_synthesis`]を使うこと。
         ///
         /// <div class="warning">
         ///   ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの<a
@@ -3375,6 +3376,7 @@ pub(crate) mod nonblocking {
         ///
         /// [`audio_query.output_sampling_rate`]: AudioQuery::output_sampling_rate
         /// [`WARN`]: tracing::Level::WARN
+        /// [`render`]: Self::render
         /// [`streaming_synthesis`]: Self::streaming_synthesis
         pub fn create_audio_feature<'a>(
             &'a self,

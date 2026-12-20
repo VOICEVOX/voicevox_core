@@ -480,7 +480,8 @@ class Synthesizer:
 
         :attr:`audio_query.output_sampling_rate <voicevox_core.AudioQuery.output_sampling_rate>`
         が ``24000`` 以外の値の場合 ``logging.WARNING``
-        レベルのログを出す。リサンプリングは行われるが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから
+        レベルのログを出す。 :meth:`render` は ``output_sampling_rate``
+        に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから
         ``output_sampling_rate``
         を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは
         :meth:`streaming_synthesis` を使うこと。
