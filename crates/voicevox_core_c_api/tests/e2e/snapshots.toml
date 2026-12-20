@@ -164,6 +164,8 @@ result_messages.31 = "無効な楽譜です"
 result_messages.32 = "無効なノートです"
 result_messages.33 = "無効なFrameAudioQueryです"
 result_messages.34 = "無効なFramePhonemeです"
+result_messages.39 = "音声の開始位置が範囲外です"
+result_messages.40 = "音声の区間長が短すぎます"
 stderr = ''
 
 [render_empty]

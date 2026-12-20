@@ -2744,6 +2744,13 @@ pub(crate) mod blocking {
     ///
     /// [`into_static`メソッド]: Self::into_static
     /// [`ErrorKind::RunModel`]: crate::ErrorKind::RunModel
+    #[cfg_attr(
+        doc,
+        doc(
+            alias = "VoicevoxSynthesisStream",
+            alias = "voicevox_synthesis_stream_next"
+        )
+    )]
     #[derive(Debug)]
     pub struct SynthesisStream<'a>(SynthesisStreamInner<'a, SingleTasked>);
 

@@ -214,7 +214,7 @@ wav = wav_from_s16le(
 )
 ```
 
-C APIにおける`streaming_synthesis`は未実装です。代わりに`create_audio_feature`と`render`が利用できます。
+C APIでは`voicevox_synthesizer_streaming_synthesis`でストリームを作り、`voicevox_synthesis_stream_next`でWAVヘッダーと各区間のPCMデータを順に取得します。終端に達すると、出力ポインタが`NULL`になります。取得した1バイト以上のデータはそれぞれ`voicevox_bytes_free`で解放し、ストリームは最後まで読み切った場合も`voicevox_synthesis_stream_delete`で破棄してください。
 
 TODO: 以下の内容を解説予定です。
 

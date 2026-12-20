@@ -78,6 +78,10 @@ pub enum VoicevoxResultCode {
     VOICEVOX_RESULT_END_OUT_OF_BOUNDS_ERROR = 37,
     /// AudioFeatureSliceをスライスするときに始端が終端を超えていた
     VOICEVOX_RESULT_START_EXCEEDS_END_ERROR = 38,
+    /// ストリーミング音声合成の開始位置が範囲外
+    VOICEVOX_RESULT_START_OFFSET_OUT_OF_BOUNDS_ERROR = 39,
+    /// ストリーミング音声合成の区間長が短すぎる
+    VOICEVOX_RESULT_SEGMENT_LENGTH_TOO_SHORT_ERROR = 40,
 }
 
 pub(crate) const fn error_result_to_message(result_code: VoicevoxResultCode) -> &'static CStr {
@@ -134,5 +138,7 @@ pub(crate) const fn error_result_to_message(result_code: VoicevoxResultCode) -> 
         VOICEVOX_RESULT_START_OUT_OF_BOUNDS_ERROR => c"始端の値が大きすぎます",
         VOICEVOX_RESULT_END_OUT_OF_BOUNDS_ERROR => c"終端の値が大きすぎます",
         VOICEVOX_RESULT_START_EXCEEDS_END_ERROR => c"始端が終端を超過しています",
+        VOICEVOX_RESULT_START_OFFSET_OUT_OF_BOUNDS_ERROR => c"音声の開始位置が範囲外です",
+        VOICEVOX_RESULT_SEGMENT_LENGTH_TOO_SHORT_ERROR => c"音声の区間長が短すぎます",
     }
 }
