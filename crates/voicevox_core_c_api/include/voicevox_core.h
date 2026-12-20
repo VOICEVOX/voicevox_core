@@ -2051,7 +2051,7 @@ VoicevoxResultCode voicevox_audio_feature_slice_slice(struct VoicevoxAudioFeatur
 /**
  * ::VoicevoxAudioFeatureSlice から、16bit PCMで音声波形を生成する。
  *
- * ::voicevox_synthesizer_create_audio_feature のドキュメントで述べた通り、現時点では`AudioQuery`の`outputSamplingRate`に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
+ * ::voicevox_synthesizer_create_audio_feature の説明の通り、現時点では`AudioQuery`の`outputSamplingRate`に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
  *
  * 生成されたPCMデータが`0`バイトのとき、`output_pcm_length`には`0`が、`output_pcm`には ::voicevox_empty_bytes が書き込まれる。
  *

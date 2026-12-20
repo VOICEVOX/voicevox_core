@@ -2005,7 +2005,7 @@ pub(crate) mod blocking {
 
         /// 中間表現から16bit PCMで音声波形を生成する。
         ///
-        /// [`create_audio_feature`]のドキュメントで述べた通り、現時点では[`AudioQuery::output_sampling_rate`]に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。
+        /// [`create_audio_feature`]の説明の通り、現時点では[`AudioQuery::output_sampling_rate`]に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。
         ///
         /// [`create_audio_feature`]: Self::create_audio_feature
         #[cfg_attr(doc, doc(alias = "voicevox_synthesizer_render"))]
@@ -3391,7 +3391,7 @@ pub(crate) mod nonblocking {
 
         /// 中間表現から16bit PCMで音声波形を生成する。
         ///
-        /// [`create_audio_feature`]のドキュメントで述べた通り、現時点では[`AudioQuery::output_sampling_rate`]に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。
+        /// [`create_audio_feature`]の説明の通り、現時点では[`AudioQuery::output_sampling_rate`]に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`output_sampling_rate`を無視するようになる予定。
         ///
         /// [`create_audio_feature`]: Self::create_audio_feature
         pub async fn render(

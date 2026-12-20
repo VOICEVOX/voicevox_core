@@ -328,7 +328,7 @@ public final class Synthesizer {
   /**
    * 音声合成用の中間表現から指定区間の16-bit PCM音声を生成する。
    *
-   * <p>{@link #createAudioFeature}のドキュメントで述べた通り、現時点では{@link
+   * <p>{@link #createAudioFeature}の説明の通り、現時点では{@link
    * AudioQuery#outputSamplingRate}に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから{@code
    * outputSamplingRate}を無視するようになる予定。
    *
@@ -347,7 +347,7 @@ public final class Synthesizer {
   /**
    * 音声合成用の中間表現から指定区間の16-bit PCM音声を生成する。
    *
-   * <p>{@link #createAudioFeature}のドキュメントで述べた通り、現時点では{@link
+   * <p>{@link #createAudioFeature}の説明の通り、現時点では{@link
    * AudioQuery#outputSamplingRate}に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから{@code
    * outputSamplingRate}を無視するようになる予定。
    *

@@ -502,7 +502,7 @@ class Synthesizer:
         """
         :class:`AudioFeatureSlice` からPCM形式の音声バイナリを生成する。
 
-        :meth:`create_audio_feature` のドキュメントで述べた通り、現時点では
+        :meth:`create_audio_feature` の説明の通り、現時点では
         :attr:`AudioQuery.output_sampling_rate <voicevox_core.AudioQuery.output_sampling_rate>`
         に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから ``output_sampling_rate``
         を無視するようになる予定。
