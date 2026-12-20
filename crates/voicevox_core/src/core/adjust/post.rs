@@ -1,12 +1,18 @@
 //! 推論の出力の後処理。
 
+use std::num::NonZero;
+
 use anyhow::anyhow;
 use easy_ext::ext;
 use itertools::{Itertools as _, chain};
 use ndarray::{Array, Array1, Dim, Ix, RemoveAxis};
 use typed_floats::{NonNaNFinite, PositiveFinite};
 
-use crate::{error::ErrorRepr, frame::WAVE_SAMPLES_PER_FRAME, numerics::non_nan_finite_f32};
+use crate::{
+    error::ErrorRepr,
+    frame::{FRAME_RATE, TALK_WAVE_SAMPLES_PER_FRAME},
+    numerics::non_nan_finite_f32,
+};
 
 /// 音声生成の際、音声特徴量の前後に確保すべきマージン幅（フレーム数）
 /// モデルの受容野から計算される
@@ -80,14 +86,14 @@ pub(crate) fn ensure_positive_finite(
 ///
 /// # Panics
 ///
-/// `internal_state.nrows()`が`2 * WAVE_SAMPLES_PER_FRAME * MARGIN`より小さいならパニックする。
+/// `internal_state.nrows()`が`2 * TALK_WAVE_SAMPLES_PER_FRAME * MARGIN`より小さいならパニックする。
 pub(crate) fn trim_margin_from_wave(wave_with_margin: Array1<f32>) -> Array1<f32> {
     let len = wave_with_margin.len();
-    if len < 2 * WAVE_SAMPLES_PER_FRAME * MARGIN {
+    if len < 2 * TALK_WAVE_SAMPLES_PER_FRAME * MARGIN {
         panic!("too short: {len}");
     }
     wave_with_margin.slice_move(ndarray::s![
-        MARGIN * WAVE_SAMPLES_PER_FRAME..len - MARGIN * WAVE_SAMPLES_PER_FRAME
+        MARGIN * TALK_WAVE_SAMPLES_PER_FRAME..len - MARGIN * TALK_WAVE_SAMPLES_PER_FRAME
     ])
 }
 
@@ -109,6 +115,53 @@ pub(crate) fn ensure_minimum_phoneme_length(
         .map(TryInto::try_into)
         .collect::<Result<_, _>>()
         .expect("should be positive")
+}
+
+/// # Errors
+///
+/// 次の場合[ErrorRepr::RunModel]。
+///
+/// - 波形の長さからサンプリングレートを算出できない場合
+/// - 算出したサンプリングレートが、与えられた`expected_sampling_rate`と異なる場合
+pub(crate) fn check_actual_sampling_rate(
+    actual_wave_len: usize,
+    frame_length: NonZero<usize>,
+    expected_sampling_rate: NonZero<u32>,
+    name: &'static str,
+) -> crate::Result<()> {
+    let actual_sampling_rate = {
+        let weird_size_err = || {
+            ErrorRepr::RunModel {
+                note: None,
+                source: anyhow!("`{name}` returned weird size of wave"),
+            }
+            .into()
+        };
+
+        let (actual_wave_samples_per_frame, 0) =
+            num_integer::div_rem(actual_wave_len, frame_length.get())
+        else {
+            return Err(weird_size_err());
+        };
+        let actual_sampling_rate_float = actual_wave_samples_per_frame as f64 * FRAME_RATE;
+        let actual_sampling_rate =
+            NonZero::new(actual_sampling_rate_float as u32).ok_or_else(weird_size_err)?;
+        if actual_sampling_rate.get() as f64 != actual_sampling_rate_float {
+            return Err(weird_size_err());
+        }
+        actual_sampling_rate
+    };
+    if actual_sampling_rate != expected_sampling_rate {
+        return Err(ErrorRepr::RunModel {
+            note: None,
+            source: anyhow!(
+                "`{name}` returned a wave with a sampling rate of {actual_sampling_rate} Hz, \
+                 expected {expected_sampling_rate} Hz",
+            ),
+        }
+        .into());
+    }
+    Ok(())
 }
 
 #[ext(Array1ExtForPostProcess)]
@@ -139,5 +192,34 @@ where
                     .context("unexpected output shape");
                 ErrorRepr::RunModel { note: None, source }.into()
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZero;
+
+    use rstest::rstest;
+
+    use crate::{ErrorKind, numerics::non_zero};
+
+    #[rstest]
+    #[case(1024, 48000, Ok(()))]
+    #[case(512, 24000, Ok(()))]
+    #[case(512, 48000, Err(ErrorKind::RunModel))]
+    #[case(1023, 48000, Err(ErrorKind::RunModel))]
+    #[case(0, 48000, Err(ErrorKind::RunModel))]
+    fn check_actual_sampling_rate_works(
+        #[case] wave_len: usize,
+        #[case] sampling_rate: u32,
+        #[case] expected: Result<(), ErrorKind>,
+    ) {
+        let actual = super::check_actual_sampling_rate(
+            wave_len,
+            non_zero!(2usize),
+            NonZero::new(sampling_rate).unwrap(),
+            "sf_decode_v2",
+        );
+        assert_eq!(expected, actual.map_err(|err| err.kind()));
     }
 }
