@@ -21,10 +21,10 @@ multiple-versions = "allow"
 allow-build-scripts = [
     # FIXME: build/main.rsのような場所に置かれていると駄目なのか、`bypass`からは認識してくれない
 
-    # https://github.com/pykeio/ort/blob/v2.0.0-rc.12/ort-sys/build/main.rs
+    # https://github.com/pykeio/ort/blob/v2.0.0-rc.13/ort-sys/build/main.rs
     #
     # This build script does nothing because we enable `disable-linking` feature.
-    { name = "ort-sys", version = "=2.0.0-rc.12" },
+    { name = "ort-sys", version = "=2.0.0-rc.13" },
 
     # SHA256: b4dd86261a70df757efa53f06ce7543a4dc9c51178b9b023c92069fddee97a29
     { name = "typenum", version = "1" }, # https://docs.rs/crate/typenum/1.15.0/source/build/main.rs
@@ -159,7 +159,7 @@ bypass = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-allow-org.github = ["pykeio", "VOICEVOX"]
+allow-org.github = ["VOICEVOX"]
 
 [licenses]
 allow = [
