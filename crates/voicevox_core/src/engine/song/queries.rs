@@ -519,6 +519,7 @@ mod key {
         /// 最大値。`127`。
         pub const MAX: Self = Self(127);
 
+        // TODO: MSRVが1.97.0になったら`Key::MAX.0.bit_width()`にする
         /// ビット長。
         pub const BITS: u32 = u8::BITS - Key::MAX.0.leading_zeros();
 
