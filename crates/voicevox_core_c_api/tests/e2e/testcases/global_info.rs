@@ -74,14 +74,8 @@ impl assert_cdylib::TestCase for TestCase {
                 unsafe { supported_devices.assume_init() }
             };
 
-            serde_json::from_str::<HashMap<String, bool>>(
-                // SAFETY: `voicevox_onnxruntime_create_supported_devices_json` returns a valid
-                // string if succeeded.
-                unsafe { CStr::from_ptr(supported_devices) }.to_str()?,
-            )?;
-
-            // SAFETY: `supported_devices` is valid and is no longer used.
-            unsafe { lib.voicevox_string_free(supported_devices) };
+            // SAFETY: The successful call returned an owned string.
+            unsafe { super::parse_owned_json::<HashMap<String, bool>>(&lib, supported_devices) }?;
         }
 
         for result_code in [

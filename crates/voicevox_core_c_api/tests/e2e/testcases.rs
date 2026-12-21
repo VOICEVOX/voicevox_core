@@ -1,3 +1,11 @@
+use std::{
+    ffi::{CStr, c_char},
+    mem::DropGuard,
+};
+
+use serde::de::DeserializeOwned;
+use test_util::c_api::CApi;
+
 mod audio_feature_slicing;
 mod audio_query_frame_length;
 mod compatible_engine;
@@ -18,3 +26,22 @@ mod synthesizer_new_output_json;
 mod tts;
 mod user_dict_load;
 mod user_dict_manipulate;
+
+/// C APIが返したJSON文字列をデシリアライズし、成否にかかわらず解放する。
+///
+/// # Safety
+///
+/// `json`は`lib.voicevox_string_free`で解放可能な有効なヌル終端文字列でなければならない。
+/// 呼び出し後は`json`を使用してはならない。
+unsafe fn parse_owned_json<T: DeserializeOwned>(
+    lib: &CApi,
+    json: *mut c_char,
+) -> anyhow::Result<T> {
+    let json = DropGuard::new(json, |json| {
+        // SAFETY: The caller transfers ownership, and `T` cannot borrow from the string.
+        unsafe { lib.voicevox_string_free(json) }
+    });
+    // SAFETY: The caller guarantees a valid string, kept alive by the guard.
+    let json = unsafe { CStr::from_ptr(*json) };
+    Ok(serde_json::from_str(json.to_str()?)?)
+}

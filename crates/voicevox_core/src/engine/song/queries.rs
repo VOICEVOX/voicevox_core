@@ -449,6 +449,7 @@ impl From<&'_ FramePhoneme> for serde_json::Value {
 pub struct NoteId(pub Arc<str>);
 
 impl FromStr for NoteId {
+    // TODO: MSRVが1.100.0になったら`Infallible`を`!`にする
     type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {

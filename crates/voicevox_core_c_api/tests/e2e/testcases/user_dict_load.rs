@@ -142,45 +142,27 @@ impl assert_cdylib::TestCase for TestCase {
             )
         });
 
-        let mut audio_query_without_dict = std::ptr::null_mut();
-        assert_ok(unsafe {
-            // SAFETY:
-            // - A `CStr` is a valid string.
-            // - `audio_query_without_dict` is valid for writes.
-            lib.voicevox_synthesizer_create_audio_query(
-                synthesizer,
-                c"this_word_should_not_exist_in_default_dictionary".as_ptr(),
-                STYLE_ID,
-                &mut audio_query_without_dict,
-            )
-        });
-        let audio_query_without_dict = serde_json::from_str::<serde_json::Value>(
-            // SAFETY: `voicevox_synthesizer_create_audio_query` initializes `audio_query` if
-            // succeeded.
-            unsafe { CStr::from_ptr(audio_query_without_dict) }.to_str()?,
-        )?;
+        let create_audio_query = || {
+            let mut audio_query = std::ptr::null_mut();
+            assert_ok(unsafe {
+                // SAFETY: The input is a valid C string and `audio_query` is valid for writes.
+                lib.voicevox_synthesizer_create_audio_query(
+                    synthesizer,
+                    c"this_word_should_not_exist_in_default_dictionary".as_ptr(),
+                    STYLE_ID,
+                    &mut audio_query,
+                )
+            });
+            // SAFETY: The successful call returned an owned string.
+            unsafe { super::parse_owned_json::<serde_json::Value>(&lib, audio_query) }
+        };
+
+        let audio_query_without_dict = create_audio_query()?;
 
         // SAFETY: `voicevox_open_jtalk_rc_use_user_dict` has no safety requirements.
         assert_ok(unsafe { lib.voicevox_open_jtalk_rc_use_user_dict(openjtalk, dict) });
 
-        let mut audio_query_with_dict = std::ptr::null_mut();
-        assert_ok(unsafe {
-            // SAFETY:
-            // - A `CStr` is a valid string.
-            // - `audio_query_with_dict` is valid for writes.
-            lib.voicevox_synthesizer_create_audio_query(
-                synthesizer,
-                c"this_word_should_not_exist_in_default_dictionary".as_ptr(),
-                STYLE_ID,
-                &mut audio_query_with_dict,
-            )
-        });
-
-        let audio_query_with_dict = serde_json::from_str::<serde_json::Value>(
-            // SAFETY: `voicevox_synthesizer_create_audio_query` initializes `audio_query` if
-            // succeeded.
-            unsafe { CStr::from_ptr(audio_query_with_dict) }.to_str()?,
-        )?;
+        let audio_query_with_dict = create_audio_query()?;
 
         assert_ne!(
             audio_query_without_dict.get("kana"),
