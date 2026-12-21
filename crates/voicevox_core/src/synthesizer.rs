@@ -744,7 +744,7 @@ trait AsInner {
         &self,
         frame_audio_query: &FrameAudioQuery,
         style_id: StyleId,
-        options: &SynthesisOptions<Self::Async>,
+        options: &FrameSynthesisOptions<Self::Async>,
     ) -> crate::Result<Vec<u8>> {
         frame_audio_query.validate();
 
@@ -1152,7 +1152,9 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                     .await?
                     .into_vec()
                     .into();
-                let output_with_margin = inferer.render_audio_segment(intermediate).await?;
+                let output_with_margin = inferer
+                    .render_audio_segment(intermediate, cancellable)
+                    .await?;
                 let output = trim_margin_from_wave(output_with_margin);
                 Ok(output.to_vec())
             }
@@ -1195,7 +1197,9 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
     async fn render(&self, audio: AudioFeatureSlice<'_>) -> crate::Result<Vec<u8>> {
         // TODO: 44.1kHzなどの対応
         let spec = audio.segment_with_margin().to_owned();
-        let wave_with_margin = self.render_audio_segment(spec).await?;
+        let wave_with_margin = self
+            .render_audio_segment(spec, A::DEFAULT_HEAVY_INFERENCE_CANCELLABLE)
+            .await?;
         let wave = trim_margin_from_wave(wave_with_margin);
         Ok(to_s16le_pcm(
             wave.as_slice()
@@ -1285,7 +1289,11 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
     }
 
     /// モデル`render_audio_segment`を実行する。
-    async fn render_audio_segment(&self, spec: Array2<f32>) -> crate::Result<Array1<f32>> {
+    async fn render_audio_segment(
+        &self,
+        spec: Array2<f32>,
+        cancellable: A::Cancellable,
+    ) -> crate::Result<Array1<f32>> {
         if self.sampling_rate != DEFAULT_SAMPLING_RATE {
             // 現時点ではここに到達することはないはず。
             // なお、もし解消を試みるならまず`TALK_WAVE_SAMPLES_PER_FRAME`を解体しなければならない。
@@ -1295,10 +1303,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
             return Ok(Array1::zeros(0));
         };
         let RenderAudioSegmentOutput { wave } = self
-            .run(
-                |_| RenderAudioSegmentInput { spec },
-                A::DEFAULT_HEAVY_INFERENCE_CANCELLABLE, // TODO: 外部から指定可能にする
-            )
+            .run(|_| RenderAudioSegmentInput { spec }, cancellable)
             .await?;
         check_actual_sampling_rate(
             wave.len(),
@@ -2875,7 +2880,7 @@ pub(crate) mod blocking {
         ) -> crate::Result<Array1<f32>> {
             self.0
                 .inferer::<StreamingTalkDomain>(style_id)?
-                .render_audio_segment(spec)
+                .render_audio_segment(spec, ())
                 .block_on()
         }
 
@@ -4441,7 +4446,7 @@ pub(crate) mod nonblocking {
         /// 実行する。
         pub async fn perform(self) -> crate::Result<Vec<u8>> {
             self.synthesizer
-                .frame_synthesis(self.frame_audio_query, self.style_id, &Default::default())
+                .frame_synthesis(self.frame_audio_query, self.style_id, &self.options)
                 .await
         }
     }
