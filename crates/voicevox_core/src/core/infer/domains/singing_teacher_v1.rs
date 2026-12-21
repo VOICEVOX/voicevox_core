@@ -11,10 +11,10 @@ use super::super::{
     InferenceDomain, InferenceInputSignature as _, InferenceOutputSignature as _, OutputTensor,
 };
 
-pub(crate) enum SingingTeacherDomain {}
+pub(crate) enum SingingTeacherV1Domain {}
 
-impl InferenceDomain for SingingTeacherDomain {
-    type Operation = SingingTeacherOperation;
+impl InferenceDomain for SingingTeacherV1Domain {
+    type Operation = SingingTeacherV1Operation;
 
     fn style_types() -> &'static BTreeSet<StyleType> {
         static STYLE_TYPES: LazyLock<BTreeSet<StyleType>> =
@@ -26,26 +26,28 @@ impl InferenceDomain for SingingTeacherDomain {
 #[derive(Clone, Copy, Debug, Deserialize, Enum, InferenceOperation)]
 #[serde(rename_all = "snake_case")]
 #[inference_operation(
-    type Domain = SingingTeacherDomain;
+    type Domain = SingingTeacherV1Domain;
 )]
-pub(crate) enum SingingTeacherOperation {
+pub(crate) enum SingingTeacherV1Operation {
     #[inference_operation(
         type Input = PredictSingConsonantLengthInput;
         type Output = PredictSingConsonantLengthOutput;
     )]
     PredictSingConsonantLength,
 
+    #[serde(rename = "predict_sing_f0")]
     #[inference_operation(
-        type Input = PredictSingF0Input;
-        type Output = PredictSingF0Output;
+        type Input = PredictSingF0V1Input;
+        type Output = PredictSingF0V1Output;
     )]
-    PredictSingF0,
+    PredictSingF0V1,
 
+    #[serde(rename = "predict_sing_volume")]
     #[inference_operation(
-        type Input = PredictSingVolumeInput;
-        type Output = PredictSingVolumeOutput;
+        type Input = PredictSingVolumeV1Input;
+        type Output = PredictSingVolumeV1Output;
     )]
-    PredictSingVolume,
+    PredictSingVolumeV1,
 }
 
 #[derive(InferenceInputSignature)]
@@ -66,24 +68,24 @@ pub(crate) struct PredictSingConsonantLengthOutput {
 
 #[derive(InferenceInputSignature)]
 #[inference_input_signature(
-    type Signature = PredictSingF0;
+    type Signature = PredictSingF0V1;
 )]
-pub(crate) struct PredictSingF0Input {
+pub(crate) struct PredictSingF0V1Input {
     pub(crate) phonemes: Array2<i64>,
     pub(crate) notes: Array2<i64>,
     pub(crate) speaker_id: Array1<i64>,
 }
 
 #[derive(InferenceOutputSignature)]
-pub(crate) struct PredictSingF0Output {
+pub(crate) struct PredictSingF0V1Output {
     pub(crate) f0s: Array2<f32>,
 }
 
 #[derive(InferenceInputSignature)]
 #[inference_input_signature(
-    type Signature = PredictSingVolume;
+    type Signature = PredictSingVolumeV1;
 )]
-pub(crate) struct PredictSingVolumeInput {
+pub(crate) struct PredictSingVolumeV1Input {
     pub(crate) phonemes: Array2<i64>,
     pub(crate) notes: Array2<i64>,
     pub(crate) frame_f0s: Array2<f32>,
@@ -91,6 +93,6 @@ pub(crate) struct PredictSingVolumeInput {
 }
 
 #[derive(InferenceOutputSignature)]
-pub(crate) struct PredictSingVolumeOutput {
+pub(crate) struct PredictSingVolumeV1Output {
     pub(crate) volumes: Array2<f32>,
 }

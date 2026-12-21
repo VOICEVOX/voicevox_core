@@ -1,13 +1,29 @@
 //! `vvm_format_version=1`での`Manifest`と`CharacterMeta`。
+//!
+//! ## 最新版（[`v3`]）との違い
+//!
+//! - 以下の`InferenceDomain`を受け付けない。
+//!     - `streaming_talk`
+//!     - `singing_teacher_v2`
+//!     - `frame_decode_v2`
+//! - 以下の`InferenceDomain`の名前が異なる。
+//!     - `singing_teacher_v1`が`singing_teacher`
+//!     - `frame_decode_v1`が`frame_decode`
+//! - metasでは[`StyleType::StreamingTalk`]を受け付けない。
+//!
+//! [`v3`]: super::v3
 
 use serde::Deserialize;
 
 use crate::{
     CharacterMeta, CharacterVersion, StyleId, StyleMeta, StyleType, VoiceModelId,
     core::{
-        infer::domains::{FrameDecodeDomain, InferenceDomainMap, SingingTeacherDomain, TalkDomain},
+        infer::domains::{
+            FrameDecodeV1Domain, InferenceDomainMap, SingingTeacherV1Domain, TalkDomain,
+        },
         voice_model::manifest::{ManifestBody, ManifestDomain},
     },
+    frame::DEFAULT_SAMPLING_RATE,
 };
 
 #[derive(Deserialize)]
@@ -15,8 +31,8 @@ pub(in super::super) struct ManifestBodyV1 {
     id: VoiceModelId,
     metas_filename: String,
     talk: Option<ManifestDomain<TalkDomain>>,
-    singing_teacher: Option<ManifestDomain<SingingTeacherDomain>>,
-    frame_decode: Option<ManifestDomain<FrameDecodeDomain>>,
+    singing_teacher: Option<ManifestDomain<SingingTeacherV1Domain>>,
+    frame_decode: Option<ManifestDomain<FrameDecodeV1Domain>>,
 }
 
 impl From<ManifestBodyV1> for ManifestBody {
@@ -24,11 +40,14 @@ impl From<ManifestBodyV1> for ManifestBody {
         Self {
             id: v1.id,
             metas_filename: v1.metas_filename,
+            sampling_rate: DEFAULT_SAMPLING_RATE,
             domains: InferenceDomainMap {
                 talk: v1.talk,
                 streaming_talk: None,
-                singing_teacher: v1.singing_teacher,
-                frame_decode: v1.frame_decode,
+                singing_teacher_v1: v1.singing_teacher,
+                singing_teacher_v2: None,
+                frame_decode_v1: v1.frame_decode,
+                frame_decode_v2: None,
             },
         }
     }

@@ -19,14 +19,20 @@
 
 ### Added
 
+- 新形式（`vvm_format_version=3`）のVVMが読み込めるようになります。ただし本バージョン時点では、読み込んだ後に実際に使うことはできません。使おうとすると"currently for VOICEVOX ENGINE's internal use only"というメッセージと共にプロセスが異常終了します ([#1499])。
 - \[Java\] `Synthesizer::streamingSynthesis`と`SynthesisStream`が追加されます ([#1480], [#1505])。
 
 ### Changed
 
 - `Synthesizer`が並行に動作する仕組みを変えました。これにより、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます。詳細は`Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`の説明をご覧ください ([#1505])。
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
-- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505])。
+- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505], [#1499])。
     - \[削除\] `derive-getters@0.2`
+    - \[追加\] `num-integer@0.1`: `^0.1.45`
+    - \[追加\] `rand@0.10`: `^0.10.5` (`default-features = false`)
+    - \[追加\] `rand_chacha@0.10`: `^0.10.0`
+    - \[追加\] `rand_core@0.10`: `^0.10.1` (`default-features = false`)
+    - \[追加\] `rand_distr@0.6`: `^0.6.0` (`features = ["std_math"]`)
     - \[追加\] `bytemuck@1`の`extern_crate_alloc`フィーチャ
 - \[Rust,Python\] `SynthesisStream`が元の`Synthesizer`の参照を丸ごと持たなくなります。Rust APIではシグネチャを保つために引き続きライフタイムパラメータを持ちますが、`into_static`というメソッドで`'static`にできます。これにより、`SynthesisStream`がまだ空ではない間に以下のことが可能になります ([#1505])。
     - 対象の音声モデルに対して`unload_voice_model`を行った後に、`SynthesisStream`での音声合成を続ける。以前は`StyleNotFound`エラーになっていました。
@@ -35,11 +41,12 @@
 
 ### Fixed
 
-- `StyleNotFound`エラーの文面が改善され、以下の場合が区別されるようになります ([#1505])。
-    - IDに対するスタイル自体が存在しない場合
-    - IDに対するスタイルは存在するものの必要な機能が不足している場合
+- `StyleNotFound`エラーの文面が改善され、以下の場合が区別されるようになります ([#1505], [#1499])。
+    - IDに対するスタイル自体が存在しない場合。
+    - IDに対するスタイルは存在するものの必要な機能が不足している場合。このとき表示される機能の名称は仮のもので、将来的に変わる可能性があります。
 - 長さ`0`フレームの`FrameAudioQuery`で`frame_synthesis`を行ったときに、指定された`style_id`が`singing_teacher`のものだと誤って期待される問題が解消されます。これまでは長さゼロの音声が返るべきところ`StyleNotFound`エラーが発生したり、逆に誤って`singing_teacher`のスタイルを指定したときに正常に長さゼロの音声が返ってしまっていました ([#1505])。
 - `pause_mora`に`consonant`を意図的に設定したときに、`replace_phoneme_length`および`replace_mora_pitch`がパニックする問題が解消されます ([#1508])。
+- \[Rust,Python\] `StyleType::Talk`のスタイルを除いて`cancellable`の指定が無視される問題が解消されます ([#1516])。
 
 ## [0.17.1] - 2026-10-23 (+09:00)
 
@@ -1637,8 +1644,10 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1480]: https://github.com/VOICEVOX/voicevox_core/pull/1480
 [#1489]: https://github.com/VOICEVOX/voicevox_core/pull/1489
 [#1491]: https://github.com/VOICEVOX/voicevox_core/pull/1491
+[#1499]: https://github.com/VOICEVOX/voicevox_core/pull/1499
 [#1505]: https://github.com/VOICEVOX/voicevox_core/pull/1505
 [#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
+[#1516]: https://github.com/VOICEVOX/voicevox_core/pull/1516
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 
