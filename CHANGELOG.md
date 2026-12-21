@@ -15,6 +15,12 @@
 [#750]: https://github.com/VOICEVOX/voicevox_core/pull/750
 
 [@phenylshima]: https://github.com/phenylshima
+
+### ソング
+
+- ([#1517])。
+
+[#1517]: https://github.com/VOICEVOX/voicevox_core/pull/1517
 -->
 
 ### Added

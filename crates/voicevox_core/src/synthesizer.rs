@@ -24,12 +24,7 @@ use tracing::{info, warn};
 use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 
 use crate::{
-    AccentPhrase, AudioFeatureSlice, AudioQuery, OnExistingVoiceModelId, StyleId, VoiceModelId,
-    VoiceModelMeta,
-    asyncs::{Async, BlockingThreadPool, SingleTasked},
-    audio_feature::AudioFeature,
-    collections::{NonEmptyIterator as _, NonEmptySlice, NonEmptyVec},
-    core::{
+    AccentPhrase, AudioFeatureSlice, AudioQuery, OnExistingVoiceModelId, StyleId, VoiceModelId, VoiceModelMeta, asyncs::{Async, BlockingThreadPool, SingleTasked}, audio_feature::AudioFeature, collections::{NonEmptyIterator as _, NonEmptySlice, NonEmptyVec}, core::{
         Array1ExtForPostProcess as _, Array1ExtForPreProcess as _, ArrayExt as _,
         adjust::{MARGIN, PADDING_FRAME_LENGTH, check_actual_sampling_rate},
         devices::{self, DeviceSpec, GpuSpec},
@@ -50,29 +45,15 @@ use crate::{
         status::{InferenceDomainCandidates, Inferer, MaybeLegacyInferer, Status},
         trim_margin_from_wave,
         voice_model::{self, manifest::InnerVoiceId},
-    },
-    dim::AUDIO_FEATURE_BINS,
-    engine::{
-        IteratorExt as _, PhonemeCode, WAV_PREFIX_LEN,
-        audio_length::AudioSegmentation,
-        s16le_wav_prefix,
-        song::{
-            self,
-            interpret::{ConsonantLengthsFeature, PhonemeFeature, SfDecoderFeature},
-            queries::{FrameAudioQuery, FramePhoneme, Score},
-            validate::{ValidatedNote, ValidatedScore},
-        },
-        talk::{
+    }, dim::AUDIO_FEATURE_BINS, engine::{
+        IteratorExt as _, PhonemeCode, WAV_PREFIX_LEN, audio_length::AudioSegmentation, s16le_wav_prefix, song::{
+            self, interpret::{ConsonantLengthsFeature, PhonemeFeature, REST, SfDecoderFeature}, queries::{FrameAudioQuery, FramePhoneme, Score}, validate::{ValidatedNote, ValidatedScore},
+        }, talk::{
             DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK, DecoderFeature, ValidatedAccentPhrase,
             ValidatedAudioQuery, create_kana_from_unvalidated, initial_process, parse_kana,
             split_mora,
-        },
-        to_s16le_pcm, wav_from_s16le,
-    },
-    error::ErrorRepr,
-    frame::{DEFAULT_SAMPLING_RATE, TALK_WAVE_SAMPLES_PER_FRAME},
-    future::FutureExt as _,
-    numerics::positive_finite_f32,
+        }, to_s16le_pcm, wav_from_s16le,
+    }, error::ErrorRepr, frame::{DEFAULT_SAMPLING_RATE, TALK_WAVE_SAMPLES_PER_FRAME}, future::FutureExt as _, numerics::positive_finite_f32,
 };
 
 pub const DEFAULT_CPU_NUM_THREADS: u16 = 0;
@@ -1470,13 +1451,18 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV1Doma
 }
 
 impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV2Domain> {
-    /// モデル`predict_sing_f0_v2`を実行し、出力を`Array1`にsqueezeする。
+    /// モデル`predict_sing_f0_v2`を実行し、その前後の処理を行う。
     async fn predict_sing_f0_v2(
         &self,
         phoneme: Array1<i64>,
         note: Array1<i64>,
         initial_noise: Array1<f32>,
     ) -> crate::Result<Array1<f32>> {
+        // 休符のみのときはモデルがNaNを返すため、推論を行わずに`0.0`を返す。
+        if note.iter().all(|&key| key == REST) {
+            return Ok(Array1::zeros(note.len()));
+        }
+
         let singing_teacher_v2::PredictSingF0V2Output { f0s } = self
             .run(
                 |inner_voice_id| singing_teacher_v2::PredictSingF0V2Input {
@@ -4769,6 +4755,20 @@ mod tests {
             .unwrap();
 
         assert_eq!(output.len(), phoneme_vector.len());
+    }
+
+    #[tokio::test]
+    async fn predict_sing_f0_v2_returns_zeros_for_rest_only() {
+        let output = Inferer::dummy()
+            .predict_sing_f0_v2(
+                ndarray::array![0, 0, 0],
+                ndarray::array![-1, -1, -1],
+                ndarray::array![0.1, 0.2, 0.3],
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(output, ndarray::array![0., 0., 0.]);
     }
 
     #[rstest]
