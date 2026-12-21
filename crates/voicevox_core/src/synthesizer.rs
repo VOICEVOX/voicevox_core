@@ -24,7 +24,12 @@ use tracing::{info, warn};
 use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 
 use crate::{
-    AccentPhrase, AudioFeatureSlice, AudioQuery, OnExistingVoiceModelId, StyleId, VoiceModelId, VoiceModelMeta, asyncs::{Async, BlockingThreadPool, SingleTasked}, audio_feature::AudioFeature, collections::{NonEmptyIterator as _, NonEmptySlice, NonEmptyVec}, core::{
+    AccentPhrase, AudioFeatureSlice, AudioQuery, OnExistingVoiceModelId, StyleId, VoiceModelId,
+    VoiceModelMeta,
+    asyncs::{Async, BlockingThreadPool, SingleTasked},
+    audio_feature::AudioFeature,
+    collections::{NonEmptyIterator as _, NonEmptySlice, NonEmptyVec},
+    core::{
         Array1ExtForPostProcess as _, Array1ExtForPreProcess as _, ArrayExt as _,
         adjust::{MARGIN, PADDING_FRAME_LENGTH, check_actual_sampling_rate},
         devices::{self, DeviceSpec, GpuSpec},
@@ -45,15 +50,29 @@ use crate::{
         status::{InferenceDomainCandidates, Inferer, MaybeLegacyInferer, Status},
         trim_margin_from_wave,
         voice_model::{self, manifest::InnerVoiceId},
-    }, dim::AUDIO_FEATURE_BINS, engine::{
-        IteratorExt as _, PhonemeCode, WAV_PREFIX_LEN, audio_length::AudioSegmentation, s16le_wav_prefix, song::{
-            self, interpret::{ConsonantLengthsFeature, PhonemeFeature, REST, SfDecoderFeature}, queries::{FrameAudioQuery, FramePhoneme, Score}, validate::{ValidatedNote, ValidatedScore},
-        }, talk::{
+    },
+    dim::AUDIO_FEATURE_BINS,
+    engine::{
+        IteratorExt as _, PhonemeCode, WAV_PREFIX_LEN,
+        audio_length::AudioSegmentation,
+        s16le_wav_prefix,
+        song::{
+            self,
+            interpret::{ConsonantLengthsFeature, PhonemeFeature, REST, SfDecoderFeature},
+            queries::{FrameAudioQuery, FramePhoneme, Score},
+            validate::{ValidatedNote, ValidatedScore},
+        },
+        talk::{
             DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK, DecoderFeature, ValidatedAccentPhrase,
             ValidatedAudioQuery, create_kana_from_unvalidated, initial_process, parse_kana,
             split_mora,
-        }, to_s16le_pcm, wav_from_s16le,
-    }, error::ErrorRepr, frame::{DEFAULT_SAMPLING_RATE, TALK_WAVE_SAMPLES_PER_FRAME}, future::FutureExt as _, numerics::positive_finite_f32,
+        },
+        to_s16le_pcm, wav_from_s16le,
+    },
+    error::ErrorRepr,
+    frame::{DEFAULT_SAMPLING_RATE, TALK_WAVE_SAMPLES_PER_FRAME},
+    future::FutureExt as _,
+    numerics::positive_finite_f32,
 };
 
 pub const DEFAULT_CPU_NUM_THREADS: u16 = 0;
