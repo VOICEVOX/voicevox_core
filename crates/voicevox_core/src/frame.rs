@@ -18,5 +18,6 @@ pub const FRAME_RATE: f64 = 93.75;
 
 pub(crate) const DEFAULT_SAMPLING_RATE: NonZero<u32> = NonZero::new(24000).unwrap();
 
-pub const WAVE_SAMPLES_PER_FRAME: usize = (DEFAULT_SAMPLING_RATE.get() as f64 / FRAME_RATE) as _;
+pub const TALK_WAVE_SAMPLES_PER_FRAME: usize =
+    (DEFAULT_SAMPLING_RATE.get() as f64 / FRAME_RATE) as _;
 const _: () = assert!(DEFAULT_SAMPLING_RATE.get() as f64 / FRAME_RATE % 1. == 0.);
