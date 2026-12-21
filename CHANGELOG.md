@@ -46,6 +46,7 @@
     - IDに対するスタイルは存在するものの必要な機能が不足している場合。このとき表示される機能の名称は仮のもので、将来的に変わる可能性があります。
 - 長さ`0`フレームの`FrameAudioQuery`で`frame_synthesis`を行ったときに、指定された`style_id`が`singing_teacher`のものだと誤って期待される問題が解消されます。これまでは長さゼロの音声が返るべきところ`StyleNotFound`エラーが発生したり、逆に誤って`singing_teacher`のスタイルを指定したときに正常に長さゼロの音声が返ってしまっていました ([#1505])。
 - `pause_mora`に`consonant`を意図的に設定したときに、`replace_phoneme_length`および`replace_mora_pitch`がパニックする問題が解消されます ([#1508])。
+- \[Rust,Python\] `StyleType::Talk`のスタイルを除いて`cancellable`の指定が無視される問題が解消されます ([#1516])。
 
 ## [0.17.1] - 2026-10-23 (+09:00)
 
@@ -1646,6 +1647,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1499]: https://github.com/VOICEVOX/voicevox_core/pull/1499
 [#1505]: https://github.com/VOICEVOX/voicevox_core/pull/1505
 [#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
+[#1516]: https://github.com/VOICEVOX/voicevox_core/pull/1516
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 
