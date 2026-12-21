@@ -1,5 +1,4 @@
 use std::{
-    cmp,
     marker::PhantomData,
     mem,
     ops::{Deref, DerefMut},
@@ -434,7 +433,7 @@ struct AudioFeatureSlice {
     audio_feature: Py<AudioFeature>,
 
     /// Invariant: must be valid for `audio_feature`.
-    range: std::ops::Range<usize>,
+    range: std::range::Range<usize>,
 }
 
 #[pymethods]
@@ -442,7 +441,7 @@ impl AudioFeatureSlice {
     #[new]
     fn new(audio_feature: Py<AudioFeature>) -> Self {
         Self {
-            range: 0..audio_feature.get().audio.len(),
+            range: (0..audio_feature.get().audio.len()).into(),
             audio_feature,
         }
     }
@@ -469,7 +468,7 @@ impl AudioFeatureSlice {
     }
 
     fn __len__(&self) -> usize {
-        self.range.len()
+        self.range.iter().len()
     }
 
     fn __getitem__(&self, slice: Bound<'_, PySlice>) -> PyResult<Self> {
@@ -479,22 +478,19 @@ impl AudioFeatureSlice {
                 "argument 'slice': 'step' must be 'None'",
             ));
         }
-        let indices = slice.indices(self.range.len() as _)?;
-        let start = indices.start as usize;
-        let stop = indices.stop as usize;
+        let indices = slice.indices(self.__len__() as _)?;
         assert_eq!(1, indices.step);
-        let mut range = self.range.start + start..self.range.start + stop;
-        range.end = cmp::max(range.end, range.start);
+        let start = self.range.start + indices.start as usize;
         Ok(Self {
             audio_feature: self.audio_feature.clone_ref(py),
-            range,
+            range: (start..start + indices.slicelength).into(),
         })
     }
 }
 
 impl AudioFeatureSlice {
     fn as_rust_api(&self) -> voicevox_core::AudioFeatureSlice<'_> {
-        self.audio_feature.get().audio.slice(self.range.clone())
+        self.audio_feature.get().audio.slice(self.range)
     }
 }
 

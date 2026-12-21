@@ -118,22 +118,11 @@ impl assert_cdylib::TestCase for TestCase {
             )
         });
 
-        let metas_json = {
-            // SAFETY: `voicevox_synthesizer_create_metas_json` has no safety requirements.
-            let raw = unsafe { lib.voicevox_synthesizer_create_metas_json(synthesizer) };
-
-            // SAFETY: `voicevox_synthesizer_create_metas_json` returns a valid string.
-            let metas_json = &unsafe { CStr::from_ptr(raw) }
-                .to_str()?
-                .parse::<serde_json::Value>()?;
-
-            let metas_json = serde_json::to_string_pretty(metas_json).unwrap();
-
-            // SAFETY: `raw` is valid and is no longer used.
-            unsafe { lib.voicevox_string_free(raw) }
-
-            metas_json
-        };
+        // SAFETY: `voicevox_synthesizer_create_metas_json` has no safety requirements.
+        let raw = unsafe { lib.voicevox_synthesizer_create_metas_json(synthesizer) };
+        // SAFETY: `voicevox_synthesizer_create_metas_json` returns an owned string.
+        let metas = unsafe { super::parse_owned_json::<serde_json::Value>(&lib, raw) }?;
+        let metas_json = serde_json::to_string_pretty(&metas).unwrap();
 
         std::assert_eq!(SNAPSHOTS.metas, metas_json);
 

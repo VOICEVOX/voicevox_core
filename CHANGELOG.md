@@ -32,14 +32,18 @@
 
 - `Synthesizer`が並行に動作する仕組みを変えました。これにより、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます。詳細は`Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`の説明をご覧ください ([#1505])。
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
-- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505], [#1499])。
-    - \[削除\] `derive-getters@0.2`
-    - \[追加\] `num-integer@0.1`: `^0.1.45`
-    - \[追加\] `rand@0.10`: `^0.10.5` (`default-features = false`)
-    - \[追加\] `rand_chacha@0.10`: `^0.10.0`
-    - \[追加\] `rand_core@0.10`: `^0.10.1` (`default-features = false`)
-    - \[追加\] `rand_distr@0.6`: `^0.6.0` (`features = ["std_math"]`)
-    - \[追加\] `bytemuck@1`の`extern_crate_alloc`フィーチャ
+- \[Rust\] 依存ライブラリが変化します ([#1489], [#1505], [#1499], [#1518])。
+    - \[normal\] \[削除\] `derive-getters@0.2`
+    - \[normal\] \[削除\] `fs-err@2`
+    - \[normal\] \[追加\] `bytemuck@1`の`extern_crate_alloc`フィーチャ
+    - \[normal\] \[変更\] `const_format@0.2`: `load-onnxruntime`フィーチャが有効な場合に限定
+    - \[normal,build\] \[追加\] `num-integer@0.1`: `^0.1.45`
+    - \[normal,build\] \[追加\] `rand@0.10`: `^0.10.5` (`default-features = false`)
+    - \[normal,build\] \[追加\] `rand_chacha@0.10`: `^0.10.0`
+    - \[normal,build\] \[追加\] `rand_core@0.10`: `^0.10.1` (`default-features = false`)
+    - \[normal,build\] \[追加\] `rand_distr@0.6`: `^0.6.0` (`features = ["std_math"]`)
+    - \[build\] \[追加\] `ndarray@0.17`: `^0.17.2`
+    - \[build\] \[変更\] `relative-path@2`: `buildtime-download-onnxruntime`フィーチャが有効な場合に限定
 - \[Rust,Python\] `SynthesisStream`が元の`Synthesizer`の参照を丸ごと持たなくなります。Rust APIではシグネチャを保つために引き続きライフタイムパラメータを持ちますが、`into_static`というメソッドで`'static`にできます。これにより、`SynthesisStream`がまだ空ではない間に以下のことが可能になります ([#1505])。
     - 対象の音声モデルに対して`unload_voice_model`を行った後に、`SynthesisStream`での音声合成を続ける。以前は`StyleNotFound`エラーになっていました。
     - `Synthesizer`をデストラクト/クローズする。以前はRust APIの場合不可能で、Python APIの場合デッドロックを引き起こしていました。
@@ -52,6 +56,7 @@
     - IDに対するスタイルは存在するものの必要な機能が不足している場合。このとき表示される機能の名称は仮のもので、将来的に変わる可能性があります。
 - 長さ`0`フレームの`FrameAudioQuery`で`frame_synthesis`を行ったときに、指定された`style_id`が`singing_teacher`のものだと誤って期待される問題が解消されます。これまでは長さゼロの音声が返るべきところ`StyleNotFound`エラーが発生したり、逆に誤って`singing_teacher`のスタイルを指定したときに正常に長さゼロの音声が返ってしまっていました ([#1505])。
 - `pause_mora`に`consonant`を意図的に設定したときに、`replace_phoneme_length`および`replace_mora_pitch`がパニックする問題が解消されます ([#1508])。
+- \[Rust\] Cargo 1.100.0以降において、環境変数`VVCORE_BUILD_DOWNLOAD_AND_COPY_ORT`を`1`に設定して`buildtime-download-onnxruntime`フィーチャを有効化するとビルドスクリプトが失敗する問題が解消されます ([#1518])。
 - \[Rust,Python\] `StyleType::Talk`のスタイルを除いて`cancellable`の指定が無視される問題が解消されます ([#1516])。
 
 ## [0.17.1] - 2026-10-23 (+09:00)
@@ -1654,6 +1659,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1505]: https://github.com/VOICEVOX/voicevox_core/pull/1505
 [#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
 [#1516]: https://github.com/VOICEVOX/voicevox_core/pull/1516
+[#1518]: https://github.com/VOICEVOX/voicevox_core/pull/1518
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 

@@ -43,7 +43,7 @@ impl SamplingRate {
 
         let n = NonZero::new(n)
             .ok_or_else(|| error(InvalidQueryErrorSource::IsNotMultipleOfBaseSamplingRate))?; // TODO: `IsZero`にする
-        (n.get() % DEFAULT_SAMPLING_RATE.get() == 0)
+        (n.get() % DEFAULT_SAMPLING_RATE == 0)
             .then_some(Self(n))
             .ok_or_else(|| error(InvalidQueryErrorSource::IsNotMultipleOfBaseSamplingRate))
     }
