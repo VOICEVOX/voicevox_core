@@ -58,7 +58,7 @@ use crate::{
         s16le_wav_prefix,
         song::{
             self,
-            interpret::{ConsonantLengthsFeature, PhonemeFeature, SfDecoderFeature},
+            interpret::{ConsonantLengthsFeature, PhonemeFeature, REST, SfDecoderFeature},
             queries::{FrameAudioQuery, FramePhoneme, Score},
             validate::{ValidatedNote, ValidatedScore},
         },
@@ -1470,13 +1470,18 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV1Doma
 }
 
 impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV2Domain> {
-    /// モデル`predict_sing_f0_v2`を実行し、出力を`Array1`にsqueezeする。
+    /// モデル`predict_sing_f0_v2`を実行し、その前後の処理を行う。
     async fn predict_sing_f0_v2(
         &self,
         phoneme: Array1<i64>,
         note: Array1<i64>,
         initial_noise: Array1<f32>,
     ) -> crate::Result<Array1<f32>> {
+        // 休符のみのときはモデルがNaNを返すため、推論を行わずに`0.0`を返す。
+        if note.iter().all(|&key| key == REST) {
+            return Ok(Array1::zeros(note.len()));
+        }
+
         let singing_teacher_v2::PredictSingF0V2Output { f0s } = self
             .run(
                 |inner_voice_id| singing_teacher_v2::PredictSingF0V2Input {
@@ -4769,6 +4774,20 @@ mod tests {
             .unwrap();
 
         assert_eq!(output.len(), phoneme_vector.len());
+    }
+
+    #[tokio::test]
+    async fn predict_sing_f0_v2_returns_zeros_for_rest_only() {
+        let output = Inferer::dummy()
+            .predict_sing_f0_v2(
+                ndarray::array![0, 0, 0],
+                ndarray::array![-1, -1, -1],
+                ndarray::array![0.1, 0.2, 0.3],
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(output, ndarray::array![0., 0., 0.]);
     }
 
     #[rstest]

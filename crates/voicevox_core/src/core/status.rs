@@ -604,6 +604,7 @@ mod tests {
 
     use crate::{
         OnExistingVoiceModelId, SupportedDevices,
+        asyncs::SingleTasked,
         core::infer::domains::{
             FrameDecodeV2Domain, SingingTeacherV1Domain, SingingTeacherV2Domain,
             StreamingTalkDomain,
@@ -615,8 +616,8 @@ mod tests {
         super::{
             devices::{DeviceSpec, GpuSpec},
             infer::{
-                InferenceOperation, InferenceRuntime, InferenceSessionOptions, InputScalarKind,
-                OutputScalarKind, OutputTensor, ParamInfo, PushInputTensor,
+                InferenceDomain, InferenceOperation, InferenceRuntime, InferenceSessionOptions,
+                InputScalarKind, OutputScalarKind, OutputTensor, ParamInfo, PushInputTensor,
                 domains::{
                     FrameDecodeV1Operation, FrameDecodeV2Operation, InferenceDomainMap,
                     SingingTeacherV1Operation, SingingTeacherV2Operation, StreamingTalkOperation,
@@ -628,7 +629,7 @@ mod tests {
                 manifest::Manifest,
             },
         },
-        ExtendedCharacter, LoadedModel, Status,
+        ExtendedCharacter, Inferer, InnerVoiceId, LoadedModel, Status,
     };
 
     #[rstest]
@@ -954,7 +955,19 @@ mod tests {
             frame_decode_v2: None,
         });
 
-    struct InferenceRuntimeMock;
+    impl<D: InferenceDomain> Inferer<SingleTasked, InferenceRuntimeMock, D> {
+        /// 推論を実行するとパニックするダミー。
+        pub(crate) fn dummy() -> Self {
+            Self {
+                session_set: Default::default(),
+                inner_voice_id: InnerVoiceId::new(0),
+                sampling_rate: DEFAULT_SAMPLING_RATE,
+                _marker: std::marker::PhantomData,
+            }
+        }
+    }
+
+    pub(crate) struct InferenceRuntimeMock;
 
     impl InferenceRuntime for InferenceRuntimeMock {
         type Session = ();
@@ -997,7 +1010,7 @@ mod tests {
         }
     }
 
-    enum DummyRunContext {}
+    pub(crate) enum DummyRunContext {}
 
     impl<T> From<Arc<T>> for DummyRunContext {
         fn from(_: Arc<T>) -> Self {

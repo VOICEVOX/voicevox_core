@@ -101,10 +101,12 @@ pub(crate) fn repeat_phoneme_code_and_key(
     iter::repeat_n((phoneme, key), n)
 }
 
+pub(crate) const REST: i64 = -1;
+
 impl PauOrKeyAndLyric {
     fn key(&self) -> i64 {
         match *self {
-            Self::Pau => -1,
+            Self::Pau => REST,
             Self::KeyAndLyric { key, .. } => key.into(),
         }
     }
