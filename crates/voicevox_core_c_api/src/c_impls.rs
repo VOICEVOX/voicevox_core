@@ -204,7 +204,7 @@ impl VoicevoxAudioFeatureSlice {
         }
     }
 
-    pub(crate) fn validate(self) -> CApiResult<std::ops::Range<usize>> {
+    pub(crate) fn validate(self) -> CApiResult<std::range::Range<usize>> {
         AudioFeatureSlice::new(&self.audio_feature.body()).validate_range_(
             self.start_offset,
             self.end,
@@ -268,7 +268,7 @@ impl AudioFeatureSlice<'_> {
         end_is_inclusive: bool,
         clamp: bool,
         allow_start_exceeds_end: bool,
-    ) -> CApiResult<std::ops::Range<usize>> {
+    ) -> CApiResult<std::range::Range<usize>> {
         let len = self.len();
         let result = if end_is_inclusive {
             let range = if clamp {
@@ -290,7 +290,7 @@ impl AudioFeatureSlice<'_> {
         };
 
         match result {
-            Ok(range) => Ok(range),
+            Ok(range) => Ok(range.into()),
             Err(AudioFeatureOutOfBoundsError::StartOutOfBounds { start, len }) => {
                 Err(CApiError::StartOutOfBounds { start, len })
             }
@@ -299,7 +299,7 @@ impl AudioFeatureSlice<'_> {
             }
             Err(AudioFeatureOutOfBoundsError::StartExceedsEnd { start, end }) => {
                 if allow_start_exceeds_end {
-                    Ok(start..start)
+                    Ok((start..start).into())
                 } else {
                     Err(CApiError::StartExceedsEnd { start, end })
                 }

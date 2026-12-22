@@ -133,6 +133,7 @@ pub(crate) fn parse_kana(text: &str) -> KanaParseResult<Vec<ValidatedAccentPhras
                     parsed_result.len()
                 )));
             }
+            // TODO: MSRVが1.100.0になったら`str::trim_suffix`で末尾の「？」を一つ除いて検査する
             let is_interrogative = phrase.contains(WIDE_INTERROGATION_MARK);
             if is_interrogative {
                 if phrase.find(WIDE_INTERROGATION_MARK).unwrap()

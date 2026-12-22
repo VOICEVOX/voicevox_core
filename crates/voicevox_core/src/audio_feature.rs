@@ -209,6 +209,7 @@ impl AudioFeatureSlice<'_> {
                         partition_point(len, |i| internal_state[..i].get(range.clone()).is_none());
                     i..i
                 } else {
+                    // TODO: MSRVが1.98.0になったら空でない場合の範囲計算に`[T]::subslice_range`を使う
                     const _: () = assert!(mem::size_of::<_Frame<'_>>() > 0);
                     // SAFETY: No matter how `range` implements `SliceIndex`, `<[_Frame<'a>]>::get`
                     // cannot return outside non-empty `[_Frame<'a>]` for all `'a`.
