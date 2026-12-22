@@ -1,11 +1,10 @@
-use std::{collections::HashMap, env, ffi::CStr, mem::MaybeUninit, str, sync::LazyLock};
+use std::{collections::HashMap, ffi::CStr, mem::MaybeUninit, str, sync::LazyLock};
 
 use assert_cmd::assert::AssertResult;
-use const_format::concatcp;
 use libloading::Library;
 use serde::{Deserialize, Serialize};
 use serde_with::{DisplayFromStr, serde_as};
-use test_util::c_api::{self, CApi, VoicevoxLoadOnnxruntimeOptions, VoicevoxResultCode};
+use test_util::c_api::{self, CApi, VoicevoxResultCode};
 
 use crate::{
     assert_cdylib::{self, Utf8Output, case},
@@ -30,32 +29,7 @@ impl assert_cdylib::TestCase for TestCase {
             unsafe { CStr::from_ptr(lib.voicevox_get_version()) }.to_str()?,
         );
 
-        let onnxruntime = {
-            let mut onnxruntime = MaybeUninit::uninit();
-            assert_ok(unsafe {
-                // SAFETY:
-                // - A `CStr` is a valid string.
-                // - `onnxruntime` is valid for writes.
-                lib.voicevox_onnxruntime_load_once(
-                    VoicevoxLoadOnnxruntimeOptions {
-                        filename: CStr::from_bytes_with_nul(
-                            concatcp!(
-                                env::consts::DLL_PREFIX,
-                                "onnxruntime",
-                                env::consts::DLL_SUFFIX,
-                                '\0'
-                            )
-                            .as_ref(),
-                        )
-                        .expect("this ends with nul")
-                        .as_ptr(),
-                    },
-                    onnxruntime.as_mut_ptr(),
-                )
-            });
-            // SAFETY: `voicevox_onnxruntime_load_once` initializes `onnxruntime` if succeeded.
-            unsafe { onnxruntime.assume_init() }
-        };
+        let onnxruntime = super::load_onnxruntime(&lib);
 
         {
             let supported_devices = {
