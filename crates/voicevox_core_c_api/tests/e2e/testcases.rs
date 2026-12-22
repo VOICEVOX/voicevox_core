@@ -1,10 +1,10 @@
 use std::{
-    ffi::{CStr, c_char},
-    mem::DropGuard,
+    ffi::{CStr, CString, c_char},
+    mem::{DropGuard, MaybeUninit},
 };
 
 use serde::de::DeserializeOwned;
-use test_util::c_api::CApi;
+use test_util::c_api::{self, CApi, VoicevoxLoadOnnxruntimeOptions, VoicevoxOnnxruntime};
 
 mod audio_feature_slicing;
 mod audio_query_frame_length;
@@ -26,6 +26,26 @@ mod synthesizer_new_output_json;
 mod tts;
 mod user_dict_load;
 mod user_dict_manipulate;
+
+// Cargo 1.100以降はテスト用のDLLと実行ファイルの配置先が異なる。
+// WindowsでSystem32のonnxruntime.dllを拾わないよう、テスト用のライブラリを絶対パスで指定する。
+#[track_caller]
+fn load_onnxruntime(lib: &CApi) -> *const VoicevoxOnnxruntime {
+    let filename = CString::new(test_util::ONNXRUNTIME_DYLIB_PATH).unwrap();
+    let mut onnxruntime = MaybeUninit::uninit();
+    // SAFETY: `filename` is a valid C string and `onnxruntime` is valid for writes.
+    let result = unsafe {
+        lib.voicevox_onnxruntime_load_once(
+            VoicevoxLoadOnnxruntimeOptions {
+                filename: filename.as_ptr(),
+            },
+            onnxruntime.as_mut_ptr(),
+        )
+    };
+    assert_eq!(c_api::VoicevoxResultCode_VOICEVOX_RESULT_OK, result);
+    // SAFETY: `voicevox_onnxruntime_load_once` initializes `onnxruntime` on success.
+    unsafe { onnxruntime.assume_init() }
+}
 
 /// C APIが返したJSON文字列をデシリアライズし、成否にかかわらず解放する。
 ///

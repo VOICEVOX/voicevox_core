@@ -32,6 +32,12 @@ impl assert_cdylib::TestCase for TestCase {
         // SAFETY: The safety contract must be upheld by the caller.
         let lib = unsafe { CApi::from_library(lib) }?;
 
+        // 互換APIではパスを指定できない。onnxruntime.dllへのフォールバック時に
+        // System32のDLLより先に見つかるよう、テスト用のDLLをロードしておく。
+        #[cfg(windows)]
+        // SAFETY: This is the ONNX Runtime DLL downloaded and verified by the test build script.
+        let _onnxruntime = unsafe { Library::new(test_util::ONNXRUNTIME_DYLIB_PATH) }?;
+
         let metas_json = {
             // SAFETY: `metas` has no safety requirements, and returns a valid string.
             let metas_json = unsafe { CStr::from_ptr(lib.metas()) }.to_str()?;
