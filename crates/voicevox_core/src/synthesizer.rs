@@ -58,7 +58,7 @@ use crate::{
         resample::PcmEncoder,
         song::{
             self,
-            interpret::{ConsonantLengthsFeature, PhonemeFeature, SfDecoderFeature},
+            interpret::{ConsonantLengthsFeature, PhonemeFeature, REST, SfDecoderFeature},
             queries::{FrameAudioQuery, FramePhoneme, Score},
             validate::{ValidatedNote, ValidatedScore},
         },
@@ -728,7 +728,7 @@ trait AsInner {
         &self,
         frame_audio_query: &FrameAudioQuery,
         style_id: StyleId,
-        options: &SynthesisOptions<Self::Async>,
+        options: &FrameSynthesisOptions<Self::Async>,
     ) -> crate::Result<Vec<u8>> {
         frame_audio_query.validate();
 
@@ -1125,7 +1125,9 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                     .await?
                     .into_vec()
                     .into();
-                let output_with_margin = inferer.render_audio_segment(intermediate).await?;
+                let output_with_margin = inferer
+                    .render_audio_segment(intermediate, cancellable)
+                    .await?;
                 let output = trim_margin_from_wave(output_with_margin);
                 Ok(output.to_vec())
             }
@@ -1166,7 +1168,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
 
     /// `audio.style_id()`は使わない。
     async fn render_wave(&self, audio: AudioFeatureSlice<'_>) -> crate::Result<Array1<f32>> {
-        self.render_audio_segment(audio.segment_with_margin().to_owned())
+        let spec = audio.segment_with_margin().to_owned();
+        self.render_audio_segment(spec, A::DEFAULT_HEAVY_INFERENCE_CANCELLABLE)
             .await
             .map(trim_margin_from_wave)
     }
@@ -1251,7 +1254,11 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
     }
 
     /// モデル`render_audio_segment`を実行する。
-    async fn render_audio_segment(&self, spec: Array2<f32>) -> crate::Result<Array1<f32>> {
+    async fn render_audio_segment(
+        &self,
+        spec: Array2<f32>,
+        cancellable: A::Cancellable,
+    ) -> crate::Result<Array1<f32>> {
         if self.sampling_rate != DEFAULT_SAMPLING_RATE {
             // 現時点ではここに到達することはないはず。
             // なお、もし解消を試みるならまず`TALK_WAVE_SAMPLES_PER_FRAME`を解体しなければならない。
@@ -1261,10 +1268,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
             return Ok(Array1::zeros(0));
         };
         let RenderAudioSegmentOutput { wave } = self
-            .run(
-                |_| RenderAudioSegmentInput { spec },
-                A::DEFAULT_HEAVY_INFERENCE_CANCELLABLE, // TODO: 外部から指定可能にする
-            )
+            .run(|_| RenderAudioSegmentInput { spec }, cancellable)
             .await?;
         check_actual_sampling_rate(
             wave.len(),
@@ -1431,13 +1435,18 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV1Doma
 }
 
 impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV2Domain> {
-    /// モデル`predict_sing_f0_v2`を実行し、出力を`Array1`にsqueezeする。
+    /// モデル`predict_sing_f0_v2`を実行し、その前後の処理を行う。
     async fn predict_sing_f0_v2(
         &self,
         phoneme: Array1<i64>,
         note: Array1<i64>,
         initial_noise: Array1<f32>,
     ) -> crate::Result<Array1<f32>> {
+        // 休符のみのときはモデルがNaNを返すため、推論を行わずに`0.0`を返す。
+        if note.iter().all(|&key| key == REST) {
+            return Ok(Array1::zeros(note.len()));
+        }
+
         let singing_teacher_v2::PredictSingF0V2Output { f0s } = self
             .run(
                 |inner_voice_id| singing_teacher_v2::PredictSingF0V2Input {
@@ -2860,7 +2869,7 @@ pub(crate) mod blocking {
         ) -> crate::Result<Array1<f32>> {
             self.0
                 .inferer::<StreamingTalkDomain>(style_id)?
-                .render_audio_segment(spec)
+                .render_audio_segment(spec, ())
                 .block_on()
         }
 
@@ -4436,7 +4445,7 @@ pub(crate) mod nonblocking {
         /// 実行する。
         pub async fn perform(self) -> crate::Result<Vec<u8>> {
             self.synthesizer
-                .frame_synthesis(self.frame_audio_query, self.style_id, &Default::default())
+                .frame_synthesis(self.frame_audio_query, self.style_id, &self.options)
                 .await
         }
     }
@@ -4760,6 +4769,20 @@ mod tests {
             .unwrap();
 
         assert_eq!(output.len(), phoneme_vector.len());
+    }
+
+    #[tokio::test]
+    async fn predict_sing_f0_v2_returns_zeros_for_rest_only() {
+        let output = Inferer::dummy()
+            .predict_sing_f0_v2(
+                ndarray::array![0, 0, 0],
+                ndarray::array![-1, -1, -1],
+                ndarray::array![0.1, 0.2, 0.3],
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(output, ndarray::array![0., 0., 0.]);
     }
 
     #[rstest]

@@ -4,7 +4,6 @@ pub(crate) mod session_set;
 
 use std::{borrow::Cow, collections::BTreeSet, fmt::Debug, sync::Arc};
 
-use derive_new::new;
 use duplicate::duplicate_item;
 use enum_map::{Enum, EnumMap};
 use ndarray::{Array, ArrayD, Dimension, ShapeError};
@@ -272,10 +271,21 @@ impl<D: PartialEq> ParamInfo<D> {
     }
 }
 
-#[derive(new, Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct InferenceSessionOptions {
     cpu_num_threads: u16,
     device: DeviceSpec,
+}
+
+// Rust 1.99.0以降のClippyだと、`derive_new::new`でも`derive_more::Constructor`でも
+// `clippy::redundant_field_names`に引っ掛かる（cf. JelteF/derive_more#574）。
+impl InferenceSessionOptions {
+    pub(crate) fn new(cpu_num_threads: u16, device: DeviceSpec) -> Self {
+        Self {
+            cpu_num_threads,
+            device,
+        }
+    }
 }
 
 // TODO: `ShapeError`を直接扱い、データ型違いはパニックにすべきでは？
