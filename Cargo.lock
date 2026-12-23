@@ -632,7 +632,7 @@ checksum = "77ed9a53e5d4d9c573ae844bfac6872b159cb1d1585a83b29e7a64b7eef7332a"
 dependencies = [
  "glob",
  "libc",
- "libloading 0.7.3",
+ "libloading",
 ]
 
 [[package]]
@@ -2398,16 +2398,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "libloading"
-version = "0.9.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "754ca22de805bb5744484a5b151a9e1a8e837d5dc232c2d7d8c2e3492edc8b60"
-dependencies = [
- "cfg-if",
- "windows-link",
-]
-
-[[package]]
 name = "libm"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2831,7 +2821,6 @@ version = "2.0.0-rc.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37c87aa7a90b7ff3e0fe36cccd475df8d67f15f07f4d6c370c4b38464232813c"
 dependencies = [
- "libloading 0.9.0",
  "ndarray",
  "ort-sys",
  "smallvec",
@@ -4483,7 +4472,7 @@ dependencies = [
  "flate2",
  "fs-err",
  "indoc",
- "libloading 0.7.3",
+ "libloading",
  "reqwest",
  "serde",
  "serde_json",
@@ -5110,7 +5099,7 @@ dependencies = [
  "indexmap 2.13.0",
  "itertools 0.10.5",
  "jlabel",
- "libloading 0.7.3",
+ "libloading",
  "ndarray",
  "num-bigint",
  "num-integer",
@@ -5119,6 +5108,7 @@ dependencies = [
  "open",
  "open_jtalk",
  "ort",
+ "ort-sys",
  "ouroboros",
  "pastey",
  "phf",
@@ -5201,7 +5191,7 @@ dependencies = [
  "inventory",
  "itertools 0.10.5",
  "libc",
- "libloading 0.7.3",
+ "libloading",
  "libtest-mimic",
  "ndarray",
  "ndarray-stats",

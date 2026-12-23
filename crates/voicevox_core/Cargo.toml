@@ -28,7 +28,10 @@ required-features = ["load-onnxruntime"]
 [features]
 default = []
 buildtime-download-onnxruntime = ["voicevox_core_build_features/download"]
-load-onnxruntime = ["ort/load-dynamic", "dep:const_format", "dep:libloading"]
+# `ort/load-dynamic`は`wasm32-unknown-emscripten`でビルドできない(`libloading`への依存が`wasm32`全体で外されている)ため、
+# `ort`の動的ロードは使わず、`OrtGetApiBase`を自前で`libloading`から取得して`ort::set_api`する。
+# そのため`ort-sys`のリンクを無効化するだけでよい。
+load-onnxruntime = ["ort-sys/disable-linking", "dep:const_format", "dep:libloading"]
 link-onnxruntime = ["voicevox_core_build_features/link"]
 
 [dependencies]
@@ -62,6 +65,7 @@ num-traits.workspace = true
 once_cell.workspace = true
 open_jtalk.workspace = true
 ort = { workspace = true, features = ["std", "ndarray", "tracing", "api-17", "alternative-backend", "cuda", "directml"], default-features = false }
+ort-sys.workspace = true
 ouroboros.workspace = true
 pastey.workspace = true
 phf = { workspace = true, features = ["macros"] }
