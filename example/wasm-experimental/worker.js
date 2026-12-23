@@ -12,6 +12,8 @@ const dictFiles = [
   "unk.dic",
 ];
 const voiceModelPath = "/sample.vvm";
+// `Onnxruntime::LIB_RECOMMENDED_UNVERSIONED_FILENAME`と同じ名前
+const onnxruntimeFileName = "libvoicevox_onnxruntime.so";
 const defaultStyleId = 302;
 
 const log = (text) => self.postMessage({ type: "log", text });
@@ -54,6 +56,19 @@ const callJson = (name, argTypes, args) =>
 
 const initialize = async () => {
   core = await loadCore();
+
+  // ONNX Runtimeはサイドモジュールとして別配布されるため、FSに書き込んでからCore側で`dlopen`する
+  core.FS.writeFile(
+    `/${onnxruntimeFileName}`,
+    await fetchBytes(`./${onnxruntimeFileName}`),
+  );
+  call(
+    "voicevox_wasm_load_onnxruntime",
+    ["string"],
+    [`/${onnxruntimeFileName}`],
+  );
+  log(`Loaded ${onnxruntimeFileName}`);
+
   core.FS.mkdir(`/${dictDirName}`);
   await Promise.all(
     dictFiles.map(async (file) => {
