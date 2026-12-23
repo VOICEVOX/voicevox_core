@@ -28,6 +28,19 @@ use voicevox_core::{
 static SYNTHESIZER: OnceLock<Synthesizer<OpenJtalk>> = OnceLock::new();
 static RESULT: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
+/// ONNX Runtimeのサイドモジュールを`dlopen`で読み込む。
+///
+/// `path`はサイドモジュール(`.so`)を書き込んだEmscripten FS上のパス。
+/// [`voicevox_wasm_initialize`]より前に呼ぶ必要がある。読み込み済みの場合は何もしない。
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_wasm_load_onnxruntime(path: *const c_char) -> i32 {
+    run(|| {
+        let path = unsafe { to_str(path) }?;
+        Onnxruntime::load_once().filename(path).perform()?;
+        Ok(vec![])
+    })
+}
+
 /// ONNX RuntimeとOpen JTalkを初期化する。
 ///
 /// `open_jtalk_dict_dir`は辞書を書き込んだEmscripten FS上のディレクトリ。
@@ -37,7 +50,7 @@ pub unsafe extern "C" fn voicevox_wasm_initialize(open_jtalk_dict_dir: *const c_
     run(|| {
         if SYNTHESIZER.get().is_none() {
             let dict_dir = unsafe { to_str(open_jtalk_dict_dir) }?;
-            let synthesizer = Synthesizer::builder(Onnxruntime::init_once()?)
+            let synthesizer = Synthesizer::builder(onnxruntime()?)
                 .text_analyzer(OpenJtalk::new(dict_dir)?)
                 .acceleration_mode(AccelerationMode::Cpu)
                 .cpu_num_threads(1)
@@ -215,6 +228,12 @@ fn ensure_wav(wav: &[u8]) -> anyhow::Result<()> {
         "synthesis did not produce a complete WAV file"
     );
     Ok(())
+}
+
+fn onnxruntime() -> anyhow::Result<&'static Onnxruntime> {
+    Onnxruntime::get().context(
+        "ONNX Runtimeが読み込まれていません。先に`voicevox_wasm_load_onnxruntime`を呼んでください",
+    )
 }
 
 fn main() {}
