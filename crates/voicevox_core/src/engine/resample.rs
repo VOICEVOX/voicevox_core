@@ -2,8 +2,8 @@ use std::{marker::PhantomData, num::NonZero};
 
 use ndarray::Array1;
 use rubato::{
-    FixedAsync, Resampler as _, Resizable as _, SincInterpolationParameters,
-    audioadapter_buffers::direct::InterleavedSlice,
+    FixedAsync, Resampler as _, Resizable as _, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction, audioadapter_buffers::direct::InterleavedSlice,
 };
 use typed_floats::PositiveFinite;
 
@@ -116,16 +116,31 @@ impl Resampler {
     const CHUNK_SIZE: usize = 256;
 
     fn new(ratio: f64, output_len: usize) -> Self {
+        let sinc_params = {
+            const BASE_SINC_LEN: f64 = 288.;
+            const MAX_SINC_LEN: f64 = 2048.;
+            let len = (BASE_SINC_LEN / ratio.min(1.)).min(MAX_SINC_LEN);
+
+            SincInterpolationParameters {
+                sinc_len: (len / 8.).round_ties_even() as usize * 8,
+                f_cutoff: Some(0.95665),
+                oversampling_factor: 64,
+                interpolation: SincInterpolationType::Cubic,
+                window: WindowFunction::BlackmanHarris2,
+            }
+        };
+
         // 入力の区間長によらず同じフィルタと位相を使い続ける。
         let inner = rubato::Async::new_sinc(
             ratio,
             1.,
-            &SincInterpolationParameters::default(),
+            &sinc_params,
             Self::CHUNK_SIZE,
             1,
             FixedAsync::Input,
         )
         .expect("sampling rates and chunk size are positive");
+
         Self {
             buffer: vec![0.; inner.output_frames_max()],
             delay: inner.output_delay(),
