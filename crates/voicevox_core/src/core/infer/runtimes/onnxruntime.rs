@@ -18,7 +18,7 @@ use std::{
     vec,
 };
 
-use anyhow::{Context as _, bail, ensure};
+use anyhow::{Context as _, anyhow, bail, ensure};
 use duplicate::duplicate_item;
 use ndarray::{Array, Dimension};
 use ort::{
@@ -184,7 +184,16 @@ fn setup(
         warn!("`ort::set_api` already executed");
     }
 
-    Ok(ort::init().with_name(env!("CARGO_PKG_NAME")).build()?)
+    let builder = ort::init().with_name(env!("CARGO_PKG_NAME"));
+
+    #[cfg(target_os = "emscripten")]
+    let builder = builder.with_global_thread_pool(
+        ort::environment::GlobalThreadPoolOptions::default()
+            .with_intra_threads(1 /* TODO: Replace */)?
+            .with_inter_threads(1)?,
+    );
+
+    Ok(builder.build()?)
 }
 
 #[derive(Clone, Copy)]

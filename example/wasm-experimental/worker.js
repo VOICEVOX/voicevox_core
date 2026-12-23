@@ -31,6 +31,7 @@ let core;
 const loadCore = () =>
   createVoicevoxCore({
     noInitialRun: true,
+    pthreadPoolSize: 0, // TODO: Replace
     locateFile: (path) => new URL(path, import.meta.url).href,
     printErr: (...values) => log(values.join(" ")),
     onAbort: (reason) =>

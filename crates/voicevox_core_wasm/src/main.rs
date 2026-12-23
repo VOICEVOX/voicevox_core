@@ -53,7 +53,6 @@ pub unsafe extern "C" fn voicevox_wasm_initialize(open_jtalk_dict_dir: *const c_
             let synthesizer = Synthesizer::builder(onnxruntime()?)
                 .text_analyzer(OpenJtalk::new(dict_dir)?)
                 .acceleration_mode(AccelerationMode::Cpu)
-                .cpu_num_threads(1)
                 .build()?;
             let _ = SYNTHESIZER.set(synthesizer);
         }
