@@ -277,12 +277,13 @@ mod tests {
         assert_eq!(params.data_length, (samples * 4) as u64);
         let pcm = &wav[WAV_PREFIX_LEN..];
         assert_eq!(pcm.len(), samples * 4);
-        assert!(pcm.chunks_exact(4).all(|pair| pair[..2] == pair[2..]));
+        let (stereo, _) = pcm.as_chunks::<4>();
+        assert!(stereo.iter().all(|pair| pair[..2] == pair[2..]));
         // 先頭・末尾の遅延や欠落、サンプルの単純な複製を検出する。
-        let mono: Vec<_> = pcm
-            .chunks_exact(4)
+        let mono = stereo
+            .iter()
             .map(|p| i16::from_le_bytes([p[0], p[1]]))
-            .collect();
+            .collect::<Vec<_>>();
         assert!(mono[..32].iter().any(|v| v.abs() > 10000));
         assert!(mono[samples - 32..].iter().any(|v| v.abs() > 10000));
         assert!(mono.windows(2).filter(|pair| pair[0] == pair[1]).count() < samples / 10);
@@ -309,11 +310,8 @@ mod tests {
             (2048. * output as f64 / input as f64).round() as usize * 2
         );
         // フィルタの過渡応答がある両端を除いて確認する。
-        assert!(
-            pcm[512..pcm.len() - 512]
-                .chunks_exact(2)
-                .all(|s| i16::from_le_bytes(s.try_into().unwrap()).abs() < 10)
-        );
+        let (samples, _) = pcm[512..pcm.len() - 512].as_chunks::<2>();
+        assert!(samples.iter().all(|&s| i16::from_le_bytes(s).abs() < 10));
     }
 
     #[test]
