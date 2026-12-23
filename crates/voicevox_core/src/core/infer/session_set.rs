@@ -11,6 +11,11 @@ use super::{
     InferenceRuntime, InferenceSessionOptions, InferenceSignature, ParamInfo,
 };
 
+#[cfg_attr(
+    test,
+    derive(educe::Educe),
+    educe(Default(bound = "R::Session: Default"))
+)]
 pub(crate) struct InferenceSessionSet<R: InferenceRuntime, D: InferenceDomain>(
     EnumMap<D::Operation, Arc<R::Session>>,
 );
@@ -68,6 +73,16 @@ impl<R: InferenceRuntime, D: InferenceDomain> InferenceSessionSet<R, D> {
                 })
                 .join(", ")
         }
+    }
+}
+
+// `<EnumMap<_, _> as Clone>`に頼ろうとすると`<D::Operation as Enum>::Array<Arc<R::Session>>: Clone`
+// という、`#[derive(Enum)]`した具象型であれば満たされてはいるだろうけど
+// ジェネリックなものとして書くには煩雑な制約が生えてしまう。
+// なので`EnumMap::from_fn`で一つずつcloneする。
+impl<R: InferenceRuntime, D: InferenceDomain> Clone for InferenceSessionSet<R, D> {
+    fn clone(&self) -> Self {
+        Self(EnumMap::from_fn(|op| self.0[op].clone()))
     }
 }
 

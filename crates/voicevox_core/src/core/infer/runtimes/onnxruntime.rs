@@ -18,12 +18,12 @@ use std::{
     vec,
 };
 
-use anyhow::{Context as _, anyhow, bail, ensure};
+use anyhow::{Context as _, bail, ensure};
 use duplicate::duplicate_item;
 use ndarray::{Array, Dimension};
 use ort::{
     environment::Environment,
-    ep::{CPU, CUDA, DirectML, ExecutionProvider as _, cuda::ConvAlgorithmSearch},
+    ep::{self, ExecutionProvider as _, cuda::ConvAlgorithmSearch},
     session::{RunOptions, builder::GraphOptimizationLevel},
     value::{PrimitiveTensorElementType, TensorElementType, ValueType},
 };
@@ -234,9 +234,9 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
 
     fn supported_devices(&self) -> crate::Result<SupportedDevices> {
         (|| {
-            let cpu = CPU::is_available()?;
-            let cuda = CUDA::is_available()?;
-            let dml = DirectML::is_available()?;
+            let cpu = ep::CPU::is_available()?;
+            let cuda = ep::CUDA::is_available()?;
+            let dml = ep::DirectML::is_available()?;
 
             ensure!(cpu, "missing `CPUExecutionProvider`");
 
@@ -254,10 +254,10 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
         let env = &Inner::get().expect("Onnxruntime is initialized").env;
         let sess_builder = &mut ort::session::builder::SessionBuilder::new(env)?;
         match gpu {
-            GpuSpec::Cuda => CUDA::default()
+            GpuSpec::Cuda => ep::CUDA::default()
                 .with_conv_algorithm_search(ConvAlgorithmSearch::Heuristic)
                 .register(sess_builder),
-            GpuSpec::Dml => DirectML::default().register(sess_builder),
+            GpuSpec::Dml => ep::DirectML::default().register(sess_builder),
         }
         .map_err(Into::into)
     }
@@ -284,7 +284,7 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
         match options.device {
             DeviceSpec::Cpu => {}
             DeviceSpec::Gpu(GpuSpec::Cuda) => {
-                CUDA::default()
+                ep::CUDA::default()
                     .with_conv_algorithm_search(ConvAlgorithmSearch::Heuristic)
                     .register(&mut builder)?;
             }
@@ -294,7 +294,7 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
                     .map_err(ort::Error::<()>::from)?
                     .with_memory_pattern(false)
                     .map_err(ort::Error::<()>::from)?;
-                DirectML::default().register(&mut builder)?;
+                ep::DirectML::default().register(&mut builder)?;
             }
         };
 
@@ -326,59 +326,14 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
                 };
 
                 let dt = match ty {
-                    TensorElementType::Float32 => Ok(InputScalarKind::Float32),
-                    TensorElementType::Uint8 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8"),
-                    TensorElementType::Int8 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8"),
-                    TensorElementType::Uint16 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT16"),
-                    TensorElementType::Int16 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT16"),
-                    TensorElementType::Int32 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32"),
-                    TensorElementType::Int64 => Ok(InputScalarKind::Int64),
-                    TensorElementType::String => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_STRING"),
-                    TensorElementType::Bfloat16 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_BFLOAT16"),
-                    TensorElementType::Float16 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16"),
-                    TensorElementType::Float64 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE"),
-                    TensorElementType::Uint32 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT32"),
-                    TensorElementType::Uint64 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT64"),
-                    TensorElementType::Bool => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL"),
-                    TensorElementType::Complex64 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_COMPLEX64"),
-                    TensorElementType::Complex128 => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_COMPLEX128")
-                    }
-                    TensorElementType::Float8E4M3FN => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E4M3FN")
-                    }
-                    TensorElementType::Float8E4M3FNUZ => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E4M3FNUZ")
-                    }
-                    TensorElementType::Float8E5M2 => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E5M2")
-                    }
-                    TensorElementType::Float8E5M2FNUZ => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E5M2FNUZ")
-                    }
-                    TensorElementType::Uint4 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT4"),
-                    TensorElementType::Int4 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT4"),
-                    TensorElementType::Undefined => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED"),
-                    TensorElementType::Float4E2M1 => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT4E2M1")
-                    }
-                    TensorElementType::Uint2 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT2"),
-                    TensorElementType::Int2 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT2"),
-                    TensorElementType::Float8E8M0 => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E8M0")
-                    }
-                    // ort v2.0.0-rc.15から #[non_exhaustive] が追加されたため、既知のvariantは今のように個別に列挙し、未知のvariantはunknownで処理する
-                    unknown => bail!(
-                        "unsupported input datatype `{unknown:?}` for `{}`",
+                    TensorElementType::Float32 => InputScalarKind::Float32,
+                    TensorElementType::Int64 => InputScalarKind::Int64,
+                    _ => bail!(
+                        "unsupported input datatype `{:?}` for `{}`",
+                        ort::sys::ONNXTensorElementDataType::from(*ty),
                         info.name(),
                     ),
-                }
-                .map_err(|actual| {
-                    anyhow!(
-                        "unsupported input datatype `{actual}` for `{}`",
-                        info.name(),
-                    )
-                })?;
+                };
 
                 Ok(ParamInfo {
                     name: info.name().to_owned().into(),
@@ -401,59 +356,14 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
                 };
 
                 let dt = match ty {
-                    TensorElementType::Float32 => Ok(OutputScalarKind::Float32),
-                    TensorElementType::Uint8 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT8"),
-                    TensorElementType::Int8 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT8"),
-                    TensorElementType::Uint16 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT16"),
-                    TensorElementType::Int16 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT16"),
-                    TensorElementType::Int32 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT32"),
-                    TensorElementType::Int64 => Ok(OutputScalarKind::Int64),
-                    TensorElementType::String => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_STRING"),
-                    TensorElementType::Bfloat16 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_BFLOAT16"),
-                    TensorElementType::Float16 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT16"),
-                    TensorElementType::Float64 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_DOUBLE"),
-                    TensorElementType::Uint32 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT32"),
-                    TensorElementType::Uint64 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT64"),
-                    TensorElementType::Bool => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_BOOL"),
-                    TensorElementType::Complex64 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_COMPLEX64"),
-                    TensorElementType::Complex128 => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_COMPLEX128")
-                    }
-                    TensorElementType::Float8E4M3FN => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E4M3FN")
-                    }
-                    TensorElementType::Float8E4M3FNUZ => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E4M3FNUZ")
-                    }
-                    TensorElementType::Float8E5M2 => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E5M2")
-                    }
-                    TensorElementType::Float8E5M2FNUZ => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E5M2FNUZ")
-                    }
-                    TensorElementType::Uint4 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT4"),
-                    TensorElementType::Int4 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT4"),
-                    TensorElementType::Undefined => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UNDEFINED"),
-                    TensorElementType::Float4E2M1 => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT4E2M1")
-                    }
-                    TensorElementType::Uint2 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_UINT2"),
-                    TensorElementType::Int2 => Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_INT2"),
-                    TensorElementType::Float8E8M0 => {
-                        Err("ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT8E8M0")
-                    }
-                    // ort v2.0.0-rc.15から #[non_exhaustive] が追加されたため、既知のvariantは今のように個別に列挙し、未知のvariantはunknownで処理する
-                    unknown => bail!(
-                        "unsupported input datatype `{unknown:?}` for `{}`",
+                    TensorElementType::Float32 => OutputScalarKind::Float32,
+                    TensorElementType::Int64 => OutputScalarKind::Int64,
+                    _ => bail!(
+                        "unsupported output datatype `{:?}` for `{}`",
+                        ort::sys::ONNXTensorElementDataType::from(*ty),
                         info.name(),
                     ),
-                }
-                .map_err(|actual| {
-                    anyhow!(
-                        "unsupported output datatype `{actual}` for `{}`",
-                        info.name(),
-                    )
-                })?;
+                };
 
                 Ok(ParamInfo {
                     name: info.name().to_owned().into(),

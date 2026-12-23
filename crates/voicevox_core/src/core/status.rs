@@ -1,17 +1,23 @@
 use std::{
-    any,
-    fmt::{self, Debug},
+    collections::BTreeSet,
+    fmt::{self, Debug, Display},
+    marker::PhantomData,
+    num::NonZero,
 };
 
-use duplicate::{duplicate, duplicate_item};
+use duplicate::duplicate;
 use educe::Educe;
 use enum_map::EnumMap;
 use indexmap::IndexMap;
-use itertools::iproduct;
+use itertools::{Itertools as _, iproduct};
+use thiserror::Error;
 
 use crate::{
-    Result,
-    error::{ErrorRepr, LoadModelError, LoadModelErrorKind, LoadModelResult},
+    StyleType,
+    error::{
+        ApiNameInErrorMessages, ApiNamesInErrorMessages, ErrorRepr, LoadModelError,
+        LoadModelErrorKind, LoadModelResult,
+    },
 };
 
 use super::{
@@ -19,12 +25,12 @@ use super::{
         self, InferenceDomain, InferenceInputSignature, InferenceRuntime, InferenceSessionOptions,
         InferenceSignature,
         domains::{
-            FrameDecodeDomain, InferenceDomainMap, SingingTeacherDomain, StreamingTalkDomain,
-            TalkDomain, inference_domain_map_values,
+            FrameDecodeV1Domain, FrameDecodeV2Domain, InferenceDomainMap, SingingTeacherV1Domain,
+            SingingTeacherV2Domain, StreamingTalkDomain, TalkDomain, inference_domain_map_values,
         },
-        session_set::{InferenceSessionCell, InferenceSessionSet},
+        session_set::InferenceSessionSet,
     },
-    metas::{self, CharacterMeta, StyleId, StyleMeta, VoiceModelMeta},
+    metas::{self, ExtendedCharacter, ExtendedStyleMeta, StyleId, VoiceModelMeta},
     voice_model::{
         ModelBytesWithInnerVoiceIdsByDomain, VoiceModelHeader, VoiceModelId,
         manifest::{InnerVoiceId, StyleIdToInnerVoiceId},
@@ -49,10 +55,74 @@ pub enum OnExistingVoiceModelId {
     ///
     /// VOICEVOX
     /// COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る。
+    ///
+    /// ただし以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
+    ///
+    /// - 指定された音声モデルを使った処理が実行中。
+    /// - 指定された音声モデルを使った`SynthesisStream`が存在している。
     Reload,
 
     /// 何もしない。
     Skip,
+}
+
+// TODO: 次の破壊的変更のときに、別々のエラーに分離する
+
+#[derive(Debug, Error)]
+pub(crate) struct StyleNotFoundError {
+    style_id: StyleId,
+    details: StyleNotFoundErrorDetails,
+}
+
+#[derive(Debug)]
+pub(crate) enum StyleNotFoundErrorDetails {
+    NoSuchStyleId,
+    MissingFeatures {
+        expected: BTreeSet<StyleFeature>,
+        actual: BTreeSet<StyleFeature>,
+    },
+}
+
+impl Display for StyleNotFoundError {
+    fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self { style_id, .. } = self;
+
+        match &self.details {
+            StyleNotFoundErrorDetails::NoSuchStyleId => {
+                write!(fmt, "ID `{style_id}`のスタイルが見つかりませんでした。")?;
+                match ApiNamesInErrorMessages::get().synthesizer_unload_voice_model {
+                    ApiNameInErrorMessages::Some(unload_voice_model) => write!(
+                        fmt,
+                        "対応する音声モデルがまだ読み込まれていないか、\
+                         `{unload_voice_model}`により取り除かれています",
+                    ),
+                    ApiNameInErrorMessages::Na => {
+                        fmt.write_str("対応する音声モデルがまだ読み込まれていません")
+                    }
+                }
+            }
+            StyleNotFoundErrorDetails::MissingFeatures { expected, actual } => write!(
+                fmt,
+                "ID `{style_id}`のスタイルが持つ機能は`{{{actual}}}`ですが、\
+                 この操作を行うには`{expected}`が必要です",
+                actual = actual.iter().format(", "),
+                expected = expected.iter().format(" | "),
+            ),
+        }
+    }
+}
+
+// TODO: VOICEVOX/voicevox_project#102
+/// スタイルが利用できる推論ドメイン。スタイルの種類が同じでも、モデルによってバージョンが異なる。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, strum::Display)]
+#[strum(serialize_all = "snake_case")]
+pub(crate) enum StyleFeature {
+    TalkV1,
+    TalkV2,
+    SingingTeacherV1,
+    SingingTeacherV2,
+    FrameDecodeV1,
+    FrameDecodeV2,
 }
 
 #[derive(Debug)]
@@ -79,7 +149,7 @@ impl<R: InferenceRuntime> Status<R> {
         model_header: &VoiceModelHeader,
         model_contents: &InferenceDomainMap<ModelBytesWithInnerVoiceIdsByDomain>,
         on_existing: OnExistingVoiceModelId,
-    ) -> Result<()> {
+    ) -> crate::Result<()> {
         self.loaded_models
             .lock()
             .unwrap()
@@ -101,7 +171,7 @@ impl<R: InferenceRuntime> Status<R> {
         Ok(())
     }
 
-    pub(crate) fn unload_model(&self, voice_model_id: VoiceModelId) -> Result<()> {
+    pub(crate) fn unload_model(&self, voice_model_id: VoiceModelId) -> crate::Result<()> {
         self.loaded_models.lock().unwrap().remove(voice_model_id)
     }
 
@@ -109,22 +179,15 @@ impl<R: InferenceRuntime> Status<R> {
         self.loaded_models.lock().unwrap().metas()
     }
 
-    /// あるスタイルに対応する`VoiceModelId`と`InnerVoiceId`の組を返す。
+    /// 与えられた`style_id`と`Ds`に対応する推論セッション、モデル内ID、サンプリングレートを持つ`Inferer`を返す。
     ///
     /// `StyleId` → `InnerVoiceId`のマッピングが存在しない場合は、`InnerVoiceId`としては
     /// `style_id`と同じ値を返す。
-    pub(crate) fn ids_for<D: InferenceDomainExt>(
+    pub(crate) fn inferer<A, Ds: InferenceDomainCandidates>(
         &self,
         style_id: StyleId,
-    ) -> Result<(VoiceModelId, InnerVoiceId)> {
-        self.loaded_models.lock().unwrap().ids_for::<D>(style_id)
-    }
-
-    pub(crate) fn contains_domain<D: InferenceDomainExt>(&self, style_id: StyleId) -> bool {
-        self.loaded_models
-            .lock()
-            .unwrap_or_else(|e| panic!("{e}"))
-            .contains_domain::<D>(style_id)
+    ) -> crate::Result<Ds::Output<A, R>> {
+        Ds::inferer::<A, R>(&self.loaded_models.lock().unwrap(), style_id)
     }
 
     pub(crate) fn is_loaded_model(&self, voice_model_id: VoiceModelId) -> bool {
@@ -139,30 +202,6 @@ impl<R: InferenceRuntime> Status<R> {
     pub(crate) fn is_loaded_model_by_style_id(&self, style_id: StyleId) -> bool {
         self.loaded_models.lock().unwrap().contains_style(style_id)
     }
-
-    /// 推論を実行する。
-    ///
-    /// # Performance
-    ///
-    /// CPU/GPU-boundな操作であるため、非同期ランタイム上では直接実行されるべきではない。
-    ///
-    /// # Panics
-    ///
-    /// `self`が`model_id`を含んでいないとき、パニックする。
-    pub(crate) async fn run_session<A, I>(
-        &self,
-        model_id: VoiceModelId,
-        input: I,
-        cancellable: A::Cancellable,
-    ) -> Result<<I::Signature as InferenceSignature>::Output>
-    where
-        A: infer::AsyncExt,
-        I: InferenceInputSignature,
-        <I::Signature as InferenceSignature>::Domain: InferenceDomainExt,
-    {
-        let sess = self.loaded_models.lock().unwrap().get(model_id);
-        sess.run::<A>(input, cancellable).await
-    }
 }
 
 /// 読み込んだモデルの`Session`とそのメタ情報を保有し、追加/削除/取得の操作を提供する。
@@ -170,7 +209,7 @@ impl<R: InferenceRuntime> Status<R> {
 /// この構造体のメソッドは、すべて一瞬で完了すべきである。
 #[derive(Educe)]
 #[educe(Default(bound = "R: InferenceRuntime"))]
-struct LoadedModels<R: InferenceRuntime>(IndexMap<VoiceModelId, LoadedModel<R>>);
+pub(crate) struct LoadedModels<R: InferenceRuntime>(IndexMap<VoiceModelId, LoadedModel<R>>);
 
 impl<R: InferenceRuntime> Debug for LoadedModels<R> {
     fn fmt(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -181,104 +220,31 @@ impl<R: InferenceRuntime> Debug for LoadedModels<R> {
 }
 
 struct LoadedModel<R: InferenceRuntime> {
-    metas: VoiceModelMeta,
+    metas: Vec<ExtendedCharacter>,
     session_sets_with_inner_ids: InferenceDomainMap<SessionSetsWithInnerVoiceIdsByDomain<R>>,
 }
 
 impl<R: InferenceRuntime> LoadedModels<R> {
     fn metas(&self) -> VoiceModelMeta {
-        metas::merge(self.0.values().flat_map(|LoadedModel { metas, .. }| metas))
+        metas::merge(self.characters().map(|character| &character.meta))
     }
 
-    fn ids_for<D: InferenceDomainExt>(
-        &self,
-        style_id: StyleId,
-    ) -> Result<(VoiceModelId, InnerVoiceId)> {
-        let (
-            model_id,
-            LoadedModel {
-                session_sets_with_inner_ids,
-                ..
-            },
-        ) = self
-            .0
-            .iter()
-            .filter(
-                |(
-                    _,
-                    LoadedModel {
-                        session_sets_with_inner_ids,
-                        ..
-                    },
-                )| D::visit(session_sets_with_inner_ids).is_some(),
-            )
-            .find(|(_, LoadedModel { metas, .. })| {
-                metas
-                    .iter()
-                    .flat_map(|CharacterMeta { styles, .. }| styles)
-                    .any(|style| style.id == style_id && D::style_types().contains(&style.r#type))
+    fn inferer<A, D: InferenceDomainExt>(&self, style_id: StyleId) -> Option<Inferer<A, R, D>> {
+        self.styles_with_id(style_id).find_map(|(model, style)| {
+            let (inner_voice_ids, session_set) = model
+                .session_sets_with_inner_ids
+                .get::<D>(style.meta.r#type)?;
+            let inner_voice_id = inner_voice_ids
+                .get(&style_id)
+                .copied()
+                .unwrap_or_else(|| InnerVoiceId::new(style_id.0));
+            Some(Inferer {
+                session_set: session_set.clone(),
+                inner_voice_id,
+                sampling_rate: style.sampling_rate,
+                _marker: PhantomData,
             })
-            .ok_or(ErrorRepr::StyleNotFound {
-                style_id,
-                style_types: D::style_types(),
-            })?;
-
-        let inner_voice_id = session_sets_with_inner_ids
-            .get::<D>()
-            .as_ref()
-            .and_then(|(inner_voice_ids, _)| inner_voice_ids.get(&style_id).copied())
-            .unwrap_or_else(|| InnerVoiceId::new(style_id.0));
-
-        Ok((*model_id, inner_voice_id))
-    }
-
-    /// # Panics
-    ///
-    /// 次の場合にパニックする。
-    ///
-    /// - `self`が`model_id`を含んでいないとき
-    /// - 対応する`InferenceDomain`が欠けているとき
-    fn get<I>(&self, model_id: VoiceModelId) -> InferenceSessionCell<R, I>
-    where
-        I: InferenceInputSignature,
-        <I::Signature as InferenceSignature>::Domain: InferenceDomainExt,
-    {
-        let (_, session_set) = self.0[&model_id]
-            .session_sets_with_inner_ids
-            .get::<<I::Signature as InferenceSignature>::Domain>()
-            .as_ref()
-            .unwrap_or_else(|| {
-                let type_name = any::type_name::<<I::Signature as InferenceSignature>::Domain>()
-                    .split("::")
-                    .last()
-                    .unwrap();
-                panic!(
-                    "missing session set for `{type_name}` (should be checked in \
-                     `VoiceModelHeader::new` and `ids_for`)",
-                );
-            });
-        session_set.get()
-    }
-
-    fn contains_domain<D: InferenceDomainExt>(&self, style_id: StyleId) -> bool {
-        self.0
-            .iter()
-            .find(|(_, LoadedModel { metas, .. })| {
-                metas
-                    .iter()
-                    .flat_map(|CharacterMeta { styles, .. }| styles)
-                    .any(|style| style.id == style_id && D::style_types().contains(&style.r#type))
-            })
-            .and_then(
-                |(
-                    _,
-                    LoadedModel {
-                        session_sets_with_inner_ids,
-                        ..
-                    },
-                )| session_sets_with_inner_ids.get::<D>(),
-            )
-            .is_some()
+        })
     }
 
     fn contains_voice_model(&self, model_id: VoiceModelId) -> bool {
@@ -286,7 +252,28 @@ impl<R: InferenceRuntime> LoadedModels<R> {
     }
 
     fn contains_style(&self, style_id: StyleId) -> bool {
-        self.styles().any(|style| style.id == style_id)
+        self.styles_with_id(style_id).next().is_some()
+    }
+
+    fn style_not_found_error(
+        &self,
+        style_id: StyleId,
+        expected: impl Into<BTreeSet<StyleFeature>>,
+    ) -> StyleNotFoundError {
+        let mut actual = None;
+        for (model, style) in self.styles_with_id(style_id) {
+            model
+                .session_sets_with_inner_ids
+                .visit_style_type(style.meta.r#type, actual.get_or_insert_default());
+        }
+        let details = match actual {
+            None => StyleNotFoundErrorDetails::NoSuchStyleId,
+            Some(actual) => StyleNotFoundErrorDetails::MissingFeatures {
+                expected: expected.into(),
+                actual,
+            },
+        };
+        StyleNotFoundError { style_id, details }
     }
 
     /// 音声モデルを受け入れ可能かをチェックする。
@@ -324,7 +311,7 @@ impl<R: InferenceRuntime> LoadedModels<R> {
 
         // FIXME: https://github.com/VOICEVOX/voicevox_core/pull/761#discussion_r1590200343
 
-        let loaded = self.characters();
+        let loaded = self.characters().map(|character| &character.meta);
         let external = model_header.metas.iter();
         for (loaded, external) in iproduct!(loaded, external) {
             if loaded.speaker_uuid == external.speaker_uuid {
@@ -332,12 +319,12 @@ impl<R: InferenceRuntime> LoadedModels<R> {
             }
         }
 
-        let loaded = self.styles().map(|&StyleMeta { id, .. }| id);
+        let loaded = self.styles().map(|(_, style)| style.meta.id);
         let external = model_header
             .metas
             .iter()
-            .flat_map(|CharacterMeta { styles, .. }| styles)
-            .map(|&StyleMeta { id, .. }| id);
+            .flat_map(|character| &character.styles)
+            .map(|style| style.id);
         if let Some((id, _)) =
             iproduct!(loaded, external).find(|(loaded, external)| loaded == external)
         {
@@ -351,12 +338,12 @@ impl<R: InferenceRuntime> LoadedModels<R> {
         model_header: &VoiceModelHeader,
         session_sets_with_inner_ids: InferenceDomainMap<SessionSetsWithInnerVoiceIdsByDomain<R>>,
         on_existing: OnExistingVoiceModelId,
-    ) -> Result<()> {
+    ) -> crate::Result<()> {
         self.ensure_acceptable(model_header, on_existing)?;
 
         let entry = self.0.entry(model_header.manifest.id);
         let model = LoadedModel {
-            metas: model_header.metas.clone(),
+            metas: model_header.extended_metas(),
             session_sets_with_inner_ids,
         };
 
@@ -378,49 +365,185 @@ impl<R: InferenceRuntime> LoadedModels<R> {
         }
     }
 
-    fn remove(&mut self, model_id: VoiceModelId) -> Result<()> {
+    fn remove(&mut self, model_id: VoiceModelId) -> crate::Result<()> {
         if self.0.shift_remove(&model_id).is_none() {
             return Err(ErrorRepr::ModelNotFound { model_id }.into());
         }
         Ok(())
     }
 
-    fn characters(&self) -> impl Iterator<Item = &CharacterMeta> + Clone {
+    fn characters(&self) -> impl Iterator<Item = &ExtendedCharacter> + Clone {
         self.0.values().flat_map(|LoadedModel { metas, .. }| metas)
     }
 
-    fn styles(&self) -> impl Iterator<Item = &StyleMeta> {
-        self.characters()
-            .flat_map(|CharacterMeta { styles, .. }| styles)
+    fn styles(&self) -> impl Iterator<Item = (&LoadedModel<R>, ExtendedStyleMeta<'_>)> {
+        self.0.values().flat_map(|model| {
+            model
+                .metas
+                .iter()
+                .flat_map(ExtendedCharacter::styles)
+                .map(move |style| (model, style))
+        })
+    }
+
+    fn styles_with_id(
+        &self,
+        style_id: StyleId,
+    ) -> impl Iterator<Item = (&LoadedModel<R>, ExtendedStyleMeta<'_>)> {
+        self.styles()
+            .filter(move |(_, style)| style.meta.id == style_id)
     }
 }
 
 pub(crate) trait InferenceDomainExt: InferenceDomain {
+    const FEATURE: StyleFeature;
+
     fn visit<R: InferenceRuntime>(
         map: &InferenceDomainMap<SessionSetsWithInnerVoiceIdsByDomain<R>>,
     ) -> Option<&(StyleIdToInnerVoiceId, InferenceSessionSet<R, Self>)>;
 }
 
-#[duplicate_item(
-    T                        field;
-    [ TalkDomain ]           [ talk ];
-    [ StreamingTalkDomain ] [ streaming_talk ];
-    [ SingingTeacherDomain ] [ singing_teacher ];
-    [ FrameDecodeDomain ]    [ frame_decode ];
-)]
-impl InferenceDomainExt for T {
-    fn visit<R: InferenceRuntime>(
-        map: &InferenceDomainMap<SessionSetsWithInnerVoiceIdsByDomain<R>>,
-    ) -> Option<&(StyleIdToInnerVoiceId, InferenceSessionSet<R, Self>)> {
-        map.field.as_ref()
+macro_rules! impl_inference_domain_ext {
+    ($($domain:ident => $field:ident, $feature:ident;)+) => {
+        $(
+            impl InferenceDomainExt for $domain {
+                const FEATURE: StyleFeature = StyleFeature::$feature;
+
+                fn visit<R: InferenceRuntime>(
+                    map: &InferenceDomainMap<SessionSetsWithInnerVoiceIdsByDomain<R>>,
+                ) -> Option<&(StyleIdToInnerVoiceId, InferenceSessionSet<R, Self>)> {
+                    map.$field.as_ref()
+                }
+            }
+        )+
+
+        impl<R: InferenceRuntime> InferenceDomainMap<SessionSetsWithInnerVoiceIdsByDomain<R>> {
+            /// このモデルで`style_type`のスタイルが利用できる機能を`features`に追加する。
+            fn visit_style_type(
+                &self,
+                style_type: StyleType,
+                features: &mut BTreeSet<StyleFeature>,
+            ) {
+                $(
+                    if self.get::<$domain>(style_type).is_some() {
+                        features.insert($domain::FEATURE);
+                    }
+                )+
+            }
+        }
+    };
+}
+
+impl_inference_domain_ext! {
+    TalkDomain             => talk,               TalkV1;
+    StreamingTalkDomain    => streaming_talk,     TalkV2;
+    SingingTeacherV1Domain => singing_teacher_v1, SingingTeacherV1;
+    SingingTeacherV2Domain => singing_teacher_v2, SingingTeacherV2;
+    FrameDecodeV1Domain    => frame_decode_v1,    FrameDecodeV1;
+    FrameDecodeV2Domain    => frame_decode_v2,    FrameDecodeV2;
+}
+
+/// [`Status::inferer`]で探す`InferenceDomain`の候補。
+pub(crate) trait InferenceDomainCandidates {
+    type Output<A, R: InferenceRuntime>;
+
+    fn inferer<A, R: InferenceRuntime>(
+        loaded_models: &LoadedModels<R>,
+        style_id: StyleId,
+    ) -> crate::Result<Self::Output<A, R>>;
+}
+
+impl<D: InferenceDomainExt> InferenceDomainCandidates for D {
+    type Output<A, R: InferenceRuntime> = Inferer<A, R, D>;
+
+    fn inferer<A, R: InferenceRuntime>(
+        loaded_models: &LoadedModels<R>,
+        style_id: StyleId,
+    ) -> crate::Result<Self::Output<A, R>> {
+        loaded_models.inferer::<A, D>(style_id).ok_or_else(|| {
+            loaded_models
+                .style_not_found_error(style_id, [D::FEATURE])
+                .into()
+        })
+    }
+}
+
+impl<D1: InferenceDomainExt, D2: InferenceDomainExt> InferenceDomainCandidates for (D1, D2) {
+    type Output<A, R: InferenceRuntime> = MaybeLegacyInferer<A, R, D1, D2>;
+
+    fn inferer<A, R: InferenceRuntime>(
+        loaded_models: &LoadedModels<R>,
+        style_id: StyleId,
+    ) -> crate::Result<Self::Output<A, R>> {
+        loaded_models
+            .inferer::<A, D1>(style_id)
+            .map(MaybeLegacyInferer::Legacy)
+            .or_else(|| {
+                loaded_models
+                    .inferer::<A, D2>(style_id)
+                    .map(MaybeLegacyInferer::Modern)
+            })
+            .ok_or_else(|| {
+                loaded_models
+                    .style_not_found_error(style_id, [D1::FEATURE, D2::FEATURE])
+                    .into()
+            })
+    }
+}
+
+#[cfg_attr(test, derive(derive_more::Debug))]
+pub(crate) enum MaybeLegacyInferer<A, R: InferenceRuntime, D1: InferenceDomain, D2: InferenceDomain>
+{
+    Legacy(Inferer<A, R, D1>),
+    Modern(Inferer<A, R, D2>),
+}
+
+impl<A, R: InferenceRuntime, D1: InferenceDomain, D2: InferenceDomain>
+    MaybeLegacyInferer<A, R, D1, D2>
+{
+    pub(crate) fn sampling_rate(&self) -> NonZero<u32> {
+        match self {
+            Self::Legacy(inferer) => inferer.sampling_rate,
+            Self::Modern(inferer) => inferer.sampling_rate,
+        }
+    }
+}
+
+#[derive(Educe, derive_more::Debug)]
+#[educe(Clone)]
+pub(crate) struct Inferer<A, R: InferenceRuntime, D: InferenceDomain> {
+    #[debug("_")]
+    session_set: InferenceSessionSet<R, D>,
+    inner_voice_id: InnerVoiceId,
+    pub(crate) sampling_rate: NonZero<u32>,
+    #[debug(ignore)]
+    _marker: PhantomData<fn(A) -> A>,
+}
+
+impl<A: infer::AsyncExt, R: InferenceRuntime, D: InferenceDomain> Inferer<A, R, D> {
+    pub(crate) async fn run<F, I>(
+        &self,
+        input: F,
+        cancellable: A::Cancellable,
+    ) -> crate::Result<<I::Signature as InferenceSignature>::Output>
+    where
+        F: FnOnce(InnerVoiceId) -> I,
+        I: InferenceInputSignature<Signature: InferenceSignature<Domain = D>>,
+    {
+        self.session_set
+            .get()
+            .run::<A>(input(self.inner_voice_id), cancellable)
+            .await
     }
 }
 
 impl<R: InferenceRuntime> InferenceDomainMap<SessionSetsWithInnerVoiceIdsByDomain<R>> {
     fn get<D: InferenceDomainExt>(
         &self,
+        style_type: StyleType,
     ) -> Option<&(StyleIdToInnerVoiceId, InferenceSessionSet<R, D>)> {
-        D::visit(self)
+        let sessions = D::visit(self)?;
+        D::style_types().contains(&style_type).then_some(sessions)
     }
 }
 
@@ -435,8 +558,10 @@ impl InferenceDomainMap<ModelBytesWithInnerVoiceIdsByDomain> {
                 field;
                 [ talk ];
                 [ streaming_talk ];
-                [ singing_teacher ];
-                [ frame_decode ];
+                [ singing_teacher_v1 ];
+                [ singing_teacher_v2 ];
+                [ frame_decode_v1 ];
+                [ frame_decode_v2 ];
             ]
             let field = self
                 .field
@@ -451,8 +576,10 @@ impl InferenceDomainMap<ModelBytesWithInnerVoiceIdsByDomain> {
         Ok(InferenceDomainMap {
             talk,
             streaming_talk,
-            singing_teacher,
-            frame_decode,
+            singing_teacher_v1,
+            singing_teacher_v2,
+            frame_decode_v1,
+            frame_decode_v2,
         })
     }
 }
@@ -471,28 +598,38 @@ mod tests {
     use ndarray::{Array, Dimension};
     use pretty_assertions::assert_eq;
     use rstest::{fixture, rstest};
+    use serde_json::json;
     use strum::IntoEnumIterator as _;
     use uuid::{Uuid, uuid};
 
     use crate::{
-        CharacterMeta, CharacterVersion, OnExistingVoiceModelId, StyleMeta, StyleType,
-        SupportedDevices,
+        OnExistingVoiceModelId, SupportedDevices,
+        asyncs::SingleTasked,
+        core::infer::domains::{
+            FrameDecodeV2Domain, SingingTeacherV1Domain, SingingTeacherV2Domain,
+            StreamingTalkDomain,
+        },
+        frame::DEFAULT_SAMPLING_RATE,
     };
 
     use super::{
         super::{
             devices::{DeviceSpec, GpuSpec},
             infer::{
-                InferenceOperation, InferenceRuntime, InferenceSessionOptions, InputScalarKind,
-                OutputScalarKind, OutputTensor, ParamInfo, PushInputTensor,
+                InferenceDomain, InferenceOperation, InferenceRuntime, InferenceSessionOptions,
+                InputScalarKind, OutputScalarKind, OutputTensor, ParamInfo, PushInputTensor,
                 domains::{
-                    FrameDecodeOperation, InferenceDomainMap, SingingTeacherOperation,
-                    StreamingTalkOperation, TalkOperation, inference_domain_map,
+                    FrameDecodeV1Operation, FrameDecodeV2Operation, InferenceDomainMap,
+                    SingingTeacherV1Operation, SingingTeacherV2Operation, StreamingTalkOperation,
+                    TalkDomain, TalkOperation, inference_domain_map,
                 },
             },
-            voice_model::{ModelBytes, ModelBytesWithInnerVoiceIdsByDomain, VoiceModelHeader},
+            voice_model::{
+                ModelBytes, ModelBytesWithInnerVoiceIdsByDomain, VoiceModelHeader,
+                manifest::Manifest,
+            },
         },
-        Status,
+        ExtendedCharacter, Inferer, InnerVoiceId, LoadedModel, Status,
     };
 
     #[rstest]
@@ -519,13 +656,21 @@ mod tests {
                 | StreamingTalkOperation::GenerateFullIntermediate => light_session_options,
                 StreamingTalkOperation::RenderAudioSegment => heavy_session_options,
             },
-            singing_teacher: enum_map! {
-                SingingTeacherOperation::PredictSingConsonantLength
-                | SingingTeacherOperation::PredictSingF0
-                | SingingTeacherOperation::PredictSingVolume => light_session_options,
+            singing_teacher_v1: enum_map! {
+                SingingTeacherV1Operation::PredictSingConsonantLength
+                | SingingTeacherV1Operation::PredictSingF0V1
+                | SingingTeacherV1Operation::PredictSingVolumeV1 => light_session_options,
             },
-            frame_decode: enum_map! {
-                FrameDecodeOperation::SfDecode => heavy_session_options,
+            singing_teacher_v2: enum_map! {
+                SingingTeacherV2Operation::PredictSingConsonantLength
+                | SingingTeacherV2Operation::PredictSingF0V2
+                | SingingTeacherV2Operation::PredictSingVolumeV2 => light_session_options,
+            },
+            frame_decode_v1: enum_map! {
+                FrameDecodeV1Operation::SfDecodeV1 => heavy_session_options,
+            },
+            frame_decode_v2: enum_map! {
+                FrameDecodeV2Operation::SfDecodeV2 => heavy_session_options,
             },
         };
         let status = Status::new(&InferenceRuntimeMock, session_options);
@@ -555,6 +700,114 @@ mod tests {
         status: Status<InferenceRuntimeMock>,
     ) {
         assert!(!status.is_loaded_model(uuid!("00000000-0000-4000-a000-000000000001").into()));
+    }
+
+    #[rstest]
+    fn inferer_keeps_style_sampling_rate(status: Status<InferenceRuntimeMock>) {
+        let h = header(uuid!("00000000-0000-4000-a000-000000000001"), [0]);
+        status
+            .insert_model(&h, &DUMMY_CONTENTS, OnExistingVoiceModelId::Error)
+            .unwrap();
+
+        let inferer = status.inferer::<(), TalkDomain>(0.into()).unwrap();
+        status.unload_model(h.manifest.id).unwrap();
+        assert_eq!(inferer.sampling_rate.get(), 24000);
+    }
+
+    #[rstest]
+    fn inferer_distinguishes_unknown_style_from_missing_features(
+        status: Status<InferenceRuntimeMock>,
+    ) {
+        let h = header(uuid!("00000000-0000-4000-a000-000000000001"), [0]);
+        status
+            .insert_model(&h, &DUMMY_CONTENTS, OnExistingVoiceModelId::Error)
+            .unwrap();
+
+        let err = status.inferer::<(), TalkDomain>(1.into()).unwrap_err();
+        assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
+        assert_eq!(
+            "ID `1`のスタイルが見つかりませんでした。対応する音声モデルがまだ読み込まれていないか、\
+             `Synthesizer::unload_voice_model`により取り除かれています",
+            err.to_string(),
+        );
+
+        let err = status
+            .inferer::<(), StreamingTalkDomain>(0.into())
+            .unwrap_err();
+        assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
+        assert_eq!(
+            "ID `0`のスタイルが持つ機能は`{talk_v1}`ですが、\
+             この操作を行うには`talk_v2`が必要です",
+            err.to_string(),
+        );
+
+        let err = status
+            .inferer::<(), (SingingTeacherV1Domain, SingingTeacherV2Domain)>(0.into())
+            .unwrap_err();
+        assert_eq!(crate::ErrorKind::StyleNotFound, err.kind());
+        assert_eq!(
+            "ID `0`のスタイルが持つ機能は`{talk_v1}`ですが、\
+             この操作を行うには`singing_teacher_v1 | singing_teacher_v2`が必要です",
+            err.to_string(),
+        );
+    }
+
+    #[rstest]
+    fn missing_features_reports_versions_for_each_style(status: Status<InferenceRuntimeMock>) {
+        let model = LoadedModel {
+            metas: vec![ExtendedCharacter {
+                meta: serde_json::from_value(json!({
+                    "name": "",
+                    "styles": [
+                        { "id": 0, "name": "", "type": "singing_teacher" },
+                        { "id": 1, "name": "", "type": "frame_decode" },
+                        { "id": 2, "name": "", "type": "sing" }
+                    ],
+                    "version": "",
+                    "speaker_uuid": ""
+                }))
+                .unwrap(),
+                sampling_rate: DEFAULT_SAMPLING_RATE,
+            }],
+            session_sets_with_inner_ids: InferenceDomainMap {
+                singing_teacher_v2: Some(Default::default()),
+                frame_decode_v1: Some(Default::default()),
+                ..inference_domain_map!(None)
+            },
+        };
+        status
+            .loaded_models
+            .lock()
+            .unwrap()
+            .0
+            .insert(Uuid::nil().into(), model);
+
+        let err = status
+            .inferer::<(), SingingTeacherV1Domain>(0.into())
+            .unwrap_err();
+        assert_eq!(
+            "ID `0`のスタイルが持つ機能は`{singing_teacher_v2}`ですが、\
+             この操作を行うには`singing_teacher_v1`が必要です",
+            err.to_string(),
+        );
+
+        let err = status
+            .inferer::<(), FrameDecodeV2Domain>(1.into())
+            .unwrap_err();
+        assert_eq!(
+            "ID `1`のスタイルが持つ機能は`{frame_decode_v1}`ですが、\
+             この操作を行うには`frame_decode_v2`が必要です",
+            err.to_string(),
+        );
+
+        let err = status
+            .inferer::<(), (TalkDomain, StreamingTalkDomain)>(2.into())
+            .unwrap_err();
+        assert_eq!(
+            "ID `2`のスタイルが持つ機能は`{singing_teacher_v2, frame_decode_v1}`ですが、\
+             この操作を行うには`talk_v1 | talk_v2`が必要です",
+            err.to_string(),
+        );
     }
 
     #[rstest]
@@ -649,10 +902,15 @@ mod tests {
     }
 
     fn header<const N: usize>(model_id: Uuid, styles: [u32; N]) -> VoiceModelHeader {
+        let styles = styles
+            .into_iter()
+            .map(|id| json!({ "id": id, "name": "" }))
+            .collect::<Vec<_>>();
         VoiceModelHeader {
-            manifest: serde_json::from_str(&format!(
+            manifest: serde_json::from_str::<Manifest>(&format!(
                 r#"
                 {{
+                  "vvm_format_version": 3,
                   "id": "{model_id}",
                   "metas_filename": "metas.json",
                   "talk": {{
@@ -671,23 +929,15 @@ mod tests {
                   }}
                 }}"#,
             ))
+            .unwrap()
+            .body,
+            metas: serde_json::from_value(json!([{
+                "name": "",
+                "styles": styles,
+                "version": "",
+                "speaker_uuid": ""
+            }]))
             .unwrap(),
-            metas: [CharacterMeta {
-                name: "".to_owned(),
-                styles: styles
-                    .into_iter()
-                    .map(|id| StyleMeta {
-                        id: id.into(),
-                        name: "".to_owned(),
-                        r#type: StyleType::Talk,
-                        order: None,
-                    })
-                    .collect(),
-                version: CharacterVersion("".to_owned()),
-                speaker_uuid: "".to_owned(),
-                order: None,
-            }]
-            .into(),
             path: "".into(),
         }
     }
@@ -699,11 +949,25 @@ mod tests {
                 EnumMap::from_fn(|op: TalkOperation| ModelBytes::Onnx(vec![op.into_usize() as u8])),
             )),
             streaming_talk: None,
-            singing_teacher: None,
-            frame_decode: None,
+            singing_teacher_v1: None,
+            singing_teacher_v2: None,
+            frame_decode_v1: None,
+            frame_decode_v2: None,
         });
 
-    struct InferenceRuntimeMock;
+    impl<D: InferenceDomain> Inferer<SingleTasked, InferenceRuntimeMock, D> {
+        /// 推論を実行するとパニックするダミー。
+        pub(crate) fn dummy() -> Self {
+            Self {
+                session_set: Default::default(),
+                inner_voice_id: InnerVoiceId::new(0),
+                sampling_rate: DEFAULT_SAMPLING_RATE,
+                _marker: std::marker::PhantomData,
+            }
+        }
+    }
+
+    pub(crate) struct InferenceRuntimeMock;
 
     impl InferenceRuntime for InferenceRuntimeMock {
         type Session = ();
@@ -746,7 +1010,7 @@ mod tests {
         }
     }
 
-    enum DummyRunContext {}
+    pub(crate) enum DummyRunContext {}
 
     impl<T> From<Arc<T>> for DummyRunContext {
         fn from(_: Arc<T>) -> Self {

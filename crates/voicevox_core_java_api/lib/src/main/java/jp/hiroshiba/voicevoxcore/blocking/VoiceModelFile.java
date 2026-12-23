@@ -20,7 +20,7 @@ public final class VoiceModelFile implements Closeable {
   /**
    * ID。
    *
-   * <p>{@link Synthesizer}はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+   * <p>{@link Synthesizer}はこのIDをキーとして、音声モデルの挿入・削除を行う。
    *
    * <p>同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。<a
    * href="https://github.com/VOICEVOX/voicevox_vvm">VOICEVOX/voicevox_vvm</a>で管理されているVVMでは、次のような方針が取られている。

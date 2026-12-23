@@ -28,7 +28,7 @@ required-features = ["load-onnxruntime"]
 [features]
 default = []
 buildtime-download-onnxruntime = ["voicevox_core_build_features/download"]
-load-onnxruntime = ["ort/load-dynamic", "dep:libloading"]
+load-onnxruntime = ["ort/load-dynamic", "dep:const_format", "dep:libloading"]
 link-onnxruntime = ["voicevox_core_build_features/link"]
 
 [dependencies]
@@ -38,16 +38,15 @@ async-fs.workspace = true
 async-lock.workspace = true
 async_zip = { workspace = true, features = ["deflate"] }
 blocking.workspace = true
-bytemuck = { workspace = true, features = ["derive", "must_cast"] }
+bytemuck = { workspace = true, features = ["derive", "extern_crate_alloc", "must_cast"] }
 camino.workspace = true
-const_format.workspace = true
+const_format = { workspace = true, optional = true }
 derive-new.workspace = true
 derive_more = { workspace = true, features = ["add", "as_ref", "debug", "deref", "display", "from", "from_str", "index", "into", "into_iterator"] }
 duplicate.workspace = true
 easy-ext.workspace = true
 educe.workspace = true
 enum-map = { workspace = true, features = ["serde"] }
-fs-err.workspace = true
 futures-core.workspace = true
 futures-io.workspace = true
 futures-lite.workspace = true
@@ -58,6 +57,7 @@ jlabel.workspace = true
 libloading = { workspace = true, optional = true }
 ndarray.workspace = true
 num-bigint.workspace = true
+num-integer.workspace = true
 num-traits.workspace = true
 once_cell.workspace = true
 open_jtalk.workspace = true
@@ -65,6 +65,10 @@ ort = { workspace = true, features = ["std", "ndarray", "tracing", "api-17", "al
 ouroboros.workspace = true
 pastey.workspace = true
 phf = { workspace = true, features = ["macros"] }
+rand = { workspace = true, default-features = false }
+rand_chacha.workspace = true
+rand_core = { workspace = true, default-features = false }
+rand_distr = { workspace = true, features = ["std_math"] }
 ref-cast.workspace = true
 regex.workspace = true
 rustversion.workspace = true
@@ -85,6 +89,7 @@ voicevox_core_macros.workspace = true
 
 [dev-dependencies]
 clap = { workspace = true, features = ["derive"] }
+const_format.workspace = true
 divan.workspace = true
 open.workspace = true
 pollster = { workspace = true, features = ["macro"] }
@@ -97,6 +102,12 @@ tracing-subscriber.workspace = true
 waveadapter.workspace = true
 
 [build-dependencies]
+ndarray.workspace = true
+num-integer.workspace = true
+rand = { workspace = true, default-features = false }
+rand_chacha.workspace = true
+rand_core = { workspace = true, default-features = false }
+rand_distr = { workspace = true, features = ["std_math"] }
 voicevox_core_build_features.workspace = true
 
 [target."cfg(windows)".dependencies]
