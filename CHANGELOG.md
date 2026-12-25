@@ -23,6 +23,10 @@
 [#1517]: https://github.com/VOICEVOX/voicevox_core/pull/1517
 -->
 
+## [0.17.2] - 2026-12-24 (+09:00)
+
+主な変更点とその解説については、[GitHub Releaseの本文](https://github.com/VOICEVOX/voicevox_core/releases/tag/0.17.2)をご覧ください。
+
 ### Added
 
 - 新形式（`vvm_format_version=3`）のVVMが読み込めるようになります。ただし本バージョン時点では、読み込んだ後に実際に使うことはできません。使おうとすると"currently for VOICEVOX ENGINE's internal use only"というメッセージと共にプロセスが異常終了します ([#1499])。
@@ -33,12 +37,14 @@
 - `Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`のドキュメンテーションが書き直され、役割が明確になります ([#1505])。
     - 対象の音声モデルを使った処理が実行中であるか、対象の音声モデルを使った`SynthesisStream`が存在する間はメモリが解放されないことが明記されます。それに伴い`ModelNotFound`エラーの文面も少し変わります。
 - 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
-- \[Rust\] 依存ライブラリが変化します ([#1489], [#1504], [#1505], [#1499], [#1518])。
+- \[Rust\] 依存ライブラリが変化します ([#1489], [#1504], [#1505], [#1499], [#1518], [#1520])。
     - \[normal\] \[削除\] `derive-getters@0.2`
     - \[normal\] \[削除\] `educe@0.4`
     - \[normal\] \[削除\] `fs-err@2`
+    - \[normal\] \[削除\] `git+https://github.com/pykeio/ort.git?rev=94417081c47f47f5a7d6a92ce94bb38fda10019f#ort@2.0.0-rc.12`
     - \[normal\] \[追加\] `bytemuck@1`の`extern_crate_alloc`フィーチャ
     - \[normal\] \[追加\] `educe@0.8`: `^0.8.2`
+    - \[normal\] \[追加\] `ort@2.0.0-rc.13`（crates.io版。`cuda`と`directml`フィーチャも有効化）
     - \[normal\] \[変更\] `const_format@0.2`: `load-onnxruntime`フィーチャが有効な場合に限定
     - \[normal\] \[変更\] `quote@1`: `^1.0.37` → `^1.0.47`
     - \[normal,build\] \[追加\] `num-integer@0.1`: `^0.1.45`
@@ -1179,7 +1185,8 @@ Windows版ダウンローダーのビルドに失敗しています。
 
 - \[Python\] モジュールに`__all__`が適切に設定されます ([#415])。
 
-[Unreleased]: https://github.com/VOICEVOX/voicevox_core/compare/0.17.1...HEAD
+[Unreleased]: https://github.com/VOICEVOX/voicevox_core/compare/0.17.2...HEAD
+[0.17.2]: https://github.com/VOICEVOX/voicevox_core/compare/0.17.1...0.17.2
 [0.17.1]: https://github.com/VOICEVOX/voicevox_core/compare/0.17.0...0.17.1
 [0.17.0]: https://github.com/VOICEVOX/voicevox_core/compare/0.16.4...0.17.0
 [0.16.4]: https://github.com/VOICEVOX/voicevox_core/compare/0.16.3...0.16.4
@@ -1667,6 +1674,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
 [#1516]: https://github.com/VOICEVOX/voicevox_core/pull/1516
 [#1518]: https://github.com/VOICEVOX/voicevox_core/pull/1518
+[#1520]: https://github.com/VOICEVOX/voicevox_core/pull/1520
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 
