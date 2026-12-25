@@ -25,10 +25,9 @@
 
 ### Added
 
-- 正しいWAVフォーマットを出力できる範囲内で、`AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に任意の値が設定できるようになります ([#1511])。
-    - これまでも24000の倍数を指定することでリサンプリングのような処理が警告付きで行われていましたが、リサンプリングとしては適切ではありませんでした。これからは適切にリサンプルされます。
-    - 既知の問題（[#1512]）ですが、`output_sampling_rate`に極端に大きな値を設定するとオーバーフローにより正しくないWAVが出力されます。エンドユーザーに`output_sampling_rate`を設定させる場合はご留意ください。
-    - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出ます。リサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
+- 正式なリサンプリング機能が備わります。正しいWAVフォーマットを出力できる範囲内で、`AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に任意の値が設定できるようになります ([#1511])。
+    - 既知の問題（[#1512]）ではありますが、`output_sampling_rate`に極端に大きな値を設定するとオーバーフローにより正しくないWAVが出力されます。エンドユーザーに`output_sampling_rate`を設定させる場合はご留意ください。
+    - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出るようになります。本バージョン時点ではリサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
 
 ### Changed
 
