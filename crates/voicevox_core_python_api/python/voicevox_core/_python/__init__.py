@@ -899,7 +899,7 @@ class FramePhoneme:
         _validate_frame_phoneme(self)
 
 
-@dataclasses.dataclass(init=False)
+@dataclasses.dataclass
 class FrameAudioQuery:
     """
     フレームごとの音声合成用のクエリ。
