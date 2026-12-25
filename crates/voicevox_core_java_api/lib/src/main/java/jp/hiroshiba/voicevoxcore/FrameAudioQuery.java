@@ -2,6 +2,7 @@ package jp.hiroshiba.voicevoxcore;
 
 import com.google.gson.annotations.Expose;
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import jp.hiroshiba.voicevoxcore.exceptions.InvalidQueryException;
@@ -37,6 +38,9 @@ public final class FrameAudioQuery {
   /** 音素のリスト。 */
   @Expose @Nonnull public List<FramePhoneme> phonemes;
 
+  /** フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。{@code null}の場合は全フレームを0.0として扱う。 */
+  @Expose @Nullable public float[] tension;
+
   /** 全体の音量。 */
   @Expose public float volumeScale;
 
@@ -62,9 +66,21 @@ public final class FrameAudioQuery {
       float volumeScale,
       int outputSamplingRate,
       boolean outputStereo) {
+    this(f0, volume, phonemes, null, volumeScale, outputSamplingRate, outputStereo);
+  }
+
+  public FrameAudioQuery(
+      @Nonnull float[] f0,
+      @Nonnull float[] volume,
+      @Nonnull List<FramePhoneme> phonemes,
+      @Nullable float[] tension,
+      float volumeScale,
+      int outputSamplingRate,
+      boolean outputStereo) {
     this.f0 = f0;
     this.volume = volume;
     this.phonemes = phonemes;
+    this.tension = tension;
     this.volumeScale = volumeScale;
     this.outputSamplingRate = outputSamplingRate;
     this.outputStereo = outputStereo;
@@ -75,12 +91,15 @@ public final class FrameAudioQuery {
    *
    * <p>不正であるとは、{@code @throws}で示す条件を満たすことである。
    *
+   * <p>{@link #tension}が非{@code null}で、長さが音素の合計フレーム数と異なる場合は警告を出す。次の破壊的変更リリースからエラーになる予定。
+   *
    * @throws InvalidQueryException 次のうちどれかを満たす場合
    *     <ul>
    *       <li>JSONへのシリアライズが不可。
    *           <ul>
    *             <li>{@link #f0}の要素がNaNもしくは±infinity。
    *             <li>{@link #volume}の要素がNaNもしくは±infinity。
+   *             <li>{@link #tension}の要素がNaNもしくは±infinity。
    *             <li>{@link #volumeScale}がNaNもしくは±infinity。
    *           </ul>
    *       <li><a

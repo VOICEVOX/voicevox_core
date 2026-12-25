@@ -15,12 +15,6 @@
 [#750]: https://github.com/VOICEVOX/voicevox_core/pull/750
 
 [@phenylshima]: https://github.com/phenylshima
-
-### ソング
-
-- ([#1517])。
-
-[#1517]: https://github.com/VOICEVOX/voicevox_core/pull/1517
 -->
 
 ### Added
@@ -28,11 +22,16 @@
 - 正式なリサンプリング機能が備わります。正しいWAVフォーマットを出力できる範囲内で、`AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に任意の値が設定できるようになります ([#1511])。
     - 既知の問題（[#1512]）ではありますが、`output_sampling_rate`に極端に大きな値を設定するとオーバーフローにより正しくないWAVが出力されます。エンドユーザーに`output_sampling_rate`を設定させる場合はご留意ください。
     - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出るようになります。本バージョン時点ではリサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
+- バージョン0.17.2で読み込みに対応した新形式（`vvm_format_version=3`）のVVMを使って歌声を合成できるようになります ([#1499], [#1513], [#1517])。
+    - `VoiceModelFile::sampling_rate`で、音声モデルが出力する波形のサンプリングレート（Hz）を取得できるようになります。従来の形式のVVMでも利用できます。
+    - V2の歌唱モデルで、`FramePhoneme.seeding`による音素ごとの乱数シードの指定と、`FrameAudioQuery.tension`によるフレームごとのテンションの調整ができるようになります。
+    - `tension`の長さが音素の合計フレーム数と異なる場合は警告が出ます。次の破壊的変更リリース（バージョン0.18.0）からエラーになる予定です。
 
 ### Changed
 
-- \[Rust\] 依存ライブラリが変化します ([#1511])。
+- \[Rust\] 依存ライブラリが変化します ([#1511], [#1513])。
     - \[normal\] \[追加\] `rubato@5`: `^5.1.1` (`default-features = false`)
+    - \[normal\] \[変更\] `rand@0.10`: `sys_rng`フィーチャを有効化
 
 ## [0.17.2] - 2026-12-24 (+09:00)
 
@@ -1685,7 +1684,9 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
 [#1511]: https://github.com/VOICEVOX/voicevox_core/pull/1511
 [#1512]: https://github.com/VOICEVOX/voicevox_core/issues/1512
+[#1513]: https://github.com/VOICEVOX/voicevox_core/pull/1513
 [#1516]: https://github.com/VOICEVOX/voicevox_core/pull/1516
+[#1517]: https://github.com/VOICEVOX/voicevox_core/pull/1517
 [#1518]: https://github.com/VOICEVOX/voicevox_core/pull/1518
 [#1520]: https://github.com/VOICEVOX/voicevox_core/pull/1520
 

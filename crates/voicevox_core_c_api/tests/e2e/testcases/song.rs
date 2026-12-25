@@ -46,6 +46,11 @@ impl assert_cdylib::TestCase for TestCase {
             unsafe { model.assume_init() }
         };
 
+        // SAFETY: `voicevox_voice_model_file_sampling_rate` has no safety requirements.
+        assert_eq!(24000, unsafe {
+            lib.voicevox_voice_model_file_sampling_rate(model)
+        });
+
         let onnxruntime = super::load_onnxruntime(&lib);
 
         let openjtalk = {
@@ -129,6 +134,14 @@ impl assert_cdylib::TestCase for TestCase {
                 .to_str()
                 .unwrap(),
         )?;
+
+        std::assert_eq!(frame_audio_query.tension, vec![0.; NUM_TOTAL_FRAMES]);
+        assert!(
+            frame_audio_query
+                .phonemes
+                .iter()
+                .all(|p| p.seeding.is_none())
+        );
 
         std::assert_eq!(
             ["pau", "d", "o", "r", "e", "m", "i", "pau"],
@@ -308,6 +321,7 @@ impl assert_cdylib::TestCase for TestCase {
             f0: Vec<serde_json::Value>,
             volume: Vec<serde_json::Value>,
             phonemes: Vec<FramePhoneme>,
+            tension: Vec<f32>,
             output_sampling_rate: u32,
             output_stereo: bool,
         }
@@ -317,6 +331,7 @@ impl assert_cdylib::TestCase for TestCase {
             phoneme: String,
             frame_length: usize,
             note_id: String,
+            seeding: Option<serde_json::Value>,
         }
     }
 

@@ -64,6 +64,9 @@ SINGER = 3000  # 四国めたん（あまあま）
 wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 ```
 
+`frame_audio_query.output_sampling_rate`の初期値は、クエリの生成に使ったモデルのサンプリングレートです。
+別のモデルで歌声を合成する場合、リサンプリングせずに出力するには、`SINGER`を含む`VoiceModelFile`の`sampling_rate`（Hz）を`frame_audio_query.output_sampling_rate`に設定してください。
+
 ## 子音の侵食
 
 `Score.notes`から`FrameAudioQuery.phonemes`を生成する際、`Note.lyric`は子音と母音に分割されます。このときの母音の開始位置は、ノートの開始位置と同じになるように調整されます。子音は母音より前に位置するため、子音は一つ前のノートを侵食します。
@@ -105,6 +108,37 @@ wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 ## ノートID
 
 `FrameAudioQuery`を生成するとき、[`Note.id`]の文字列が[`FramePhoneme.note_id`]にコピーされます。歌唱音声には影響しません。
+
+## 音素ごとの乱数シード
+
+乱数シードに対応するモデルでクエリを生成すると、各音素の`FramePhoneme.seeding`には楽譜内で重複しないシード値（`seed`）とオフセット（`offset`）が設定されます。クエリ生成時の`offset`は`0`です。
+
+同じ楽譜とクエリで音高と音量を再推論すると、各音素の`seeding`から同じ乱数列を再現できます。波形の生成には`seeding`を使わないため、同じクエリから合成しても波形が変わることがあります。
+
+`seeding`を自分で指定する場合は、`seed`と`offset`の両方が必須です。どちらも符号付き32ビット整数です。`offset`は乱数列の開始位置をフレーム単位でずらす値で、負の値も指定できます。
+
+```json
+{ "phoneme": "a", "frame_length": 45, "seeding": { "seed": 42, "offset": -1 } }
+```
+
+`seeding`を`None`（JSONでは`null`または省略）にした音素には、推論のたびに新しいシード値を使います。複数の音素に同じ`seed`を指定すると、`offset`が異なっていても音高・音量の再推論時に警告が出ます。
+
+## テンション
+
+`FrameAudioQuery.tension`はフレームごとのテンションです。初期値は全フレーム`0.0`です。音素のフレーム長を編集した場合は、`tension`の長さも合計フレーム数に合わせてください。
+
+長さが合わない場合は警告が出ます。現在は推論時に不足分を`0.0`で補い、末尾の余分な値を無視します。次の破壊的変更リリースからは長さの不一致がエラーになる予定です。
+
+テンションはV2の音量推論と歌唱音声合成の両方に使われます。次の例では、`SINGING_TEACHER`と`SINGER`にそれぞれV2対応のスタイルIDを指定し、テンションを変更した後に音量を再推論してから合成します。
+
+```py
+frame_audio_query = synthesizer.create_sing_frame_audio_query(score, SINGING_TEACHER)
+frame_audio_query.tension = [0.5] * len(frame_audio_query.tension)
+frame_audio_query.volume = synthesizer.create_sing_frame_volume(
+    score, frame_audio_query, SINGING_TEACHER
+)
+wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
+```
 
 ## 音域調整
 

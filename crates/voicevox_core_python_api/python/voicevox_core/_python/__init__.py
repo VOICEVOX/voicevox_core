@@ -835,6 +835,19 @@ class Score:
 
 
 @dataclasses.dataclass
+class Seeding:
+    """音素ごとの乱数のシード設定。 ``seed`` と ``offset`` はどちらも必須。"""
+
+    seed: int
+    """
+    符号付き32ビット整数のシード値。同じ楽譜内で重複すると、オフセットにかかわらず音高・音量の再推論時に警告が出る。
+    """
+
+    offset: int
+    """シード値から生成される乱数列の開始位置を何フレームずらすか。負の値も指定できる符号付き32ビット整数。"""
+
+
+@dataclasses.dataclass
 class FramePhoneme:
     """
     音素の情報。
@@ -858,6 +871,13 @@ class FramePhoneme:
     note_id: NoteId | None = None
     """音符のID。"""
 
+    seeding: Seeding | None = None
+    """
+    音高・音量の推論に使う乱数のシード設定。
+    対応するモデルでクエリを生成すると、音素ごとに異なるシード値とオフセット ``0`` が設定される。
+    ``None`` の場合は推論のたびに新しいシード値を使う。非対応のモデルでは無視される。
+    """
+
     def validate(self) -> None:
         """
         このインスタンスが不正であるときエラーを返す。
@@ -867,6 +887,7 @@ class FramePhoneme:
         - |frame-phoneme-rust-ty|_ としてデシリアライズ不可。
             - :attr:`phoneme` が音素として不正。
             - :attr:`frame_length` が負であるか、もしくは :math:`2^{53}-1` を超過する。
+            - :attr:`seeding` のシード値またはオフセットが符号付き32ビット整数の範囲外。
 
         送出するエラーは |frame-phoneme-validate-invalid-query-error|_ 。
 
@@ -878,7 +899,7 @@ class FramePhoneme:
         _validate_frame_phoneme(self)
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(init=False)
 class FrameAudioQuery:
     """
     フレームごとの音声合成用のクエリ。
@@ -916,6 +937,29 @@ class FrameAudioQuery:
     output_stereo: bool
     """音声データをステレオ出力するか否か。"""
 
+    tension: list[float]
+    """フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。省略時は全フレームが0.0になる。"""
+
+    def __init__(
+        self,
+        f0: list[float],
+        volume: list[float],
+        phonemes: list[FramePhoneme],
+        volume_scale: float,
+        output_sampling_rate: int,
+        output_stereo: bool,
+        tension: list[float] | None = None,
+    ) -> None:
+        self.f0 = f0
+        self.volume = volume
+        self.phonemes = phonemes
+        self.volume_scale = volume_scale
+        self.output_sampling_rate = output_sampling_rate
+        self.output_stereo = output_stereo
+        if tension is None:
+            tension = [0.0] * sum(p.frame_length for p in phonemes)
+        self.tension = tension
+
     def validate(self) -> None:
         """
         このインスタンスが不正であるときエラーを返す。
@@ -925,6 +969,7 @@ class FrameAudioQuery:
         - |frame-audio-query-rust-ty|_ としてデシリアライズ不可。
             - :attr:`f0` の要素がNaN、infinity、もしくは負。
             - :attr:`volume` の要素がNaNもしくは±infinity。
+            - :attr:`tension` の要素がNaNもしくは±infinity。
             - :attr:`volume_scale` がNaN、infinity、もしくは負。
             - :attr:`output_sampling_rate` が以下の値をとる。
                 - ``0`` 以下の値。
@@ -932,6 +977,9 @@ class FrameAudioQuery:
         - :attr:`phonemes` の要素のうちいずれかが |frame-audio-query-validate-frame-phoneme-validate|_ 。
 
         送出するエラーは |frame-audio-query-validate-invalid-query-error|_ 。
+
+        :attr:`tension` の長さが音素の合計フレーム数と異なる場合は警告を出す。
+        次の破壊的変更リリースからエラーになる予定。
 
         .. |frame-audio-query-rust-ty| replace:: Rust APIの ``FrameAudioQuery`` 型
         .. _frame-audio-query-rust-ty: ../../../rust_api/voicevox_core/struct.FrameAudioQuery.html

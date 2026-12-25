@@ -1,6 +1,7 @@
 use std::num::NonZero;
 
 use arrayvec::ArrayVec;
+use itertools::Itertools as _;
 use tracing::warn;
 use typeshare::U53;
 
@@ -23,23 +24,17 @@ use self::note_seq::ValidatedNoteSeq;
 ///
 /// # Errors
 ///
-/// 次のうちどれかを満たすなら[`ErrorKind::IncompatibleQueries`]を表わすエラーを返す。
-///
-/// - `score`が[不正]。
-/// - `score`が表す音素ID列と、`frame_audio_query.phonemes`が表す音素ID列が等しくない。ただし異なる音素の表現が同一のIDを表すことがある。
+/// - `score`の[`validate`](Score::validate)が失敗する場合、[`ErrorKind::InvalidQuery`]。
+/// - `score`が表す音素ID列と、`frame_audio_query.phonemes`が表す音素ID列が等しくない場合、[`ErrorKind::IncompatibleQueries`]。ただし異なる音素の表現が同一のIDを表すことがある。
 ///
 /// # Warnings
 ///
-/// 次の状態に対しては[`WARN`]レベルのログを出す。将来的にはエラーになる予定。
-///
-/// - `frame_audio_query`が[警告を出す]状態。
+/// [`FrameAudioQuery::validate`]と同じ条件で警告を出す。
 ///
 /// [楽譜]: Score
 /// [歌唱音声合成用のクエリ]: FrameAudioQuery
+/// [`ErrorKind::InvalidQuery`]: crate::ErrorKind::InvalidQuery
 /// [`ErrorKind::IncompatibleQueries`]: crate::ErrorKind::IncompatibleQueries
-/// [不正]: Score::validate
-/// [`WARN`]: tracing::Level::WARN
-/// [警告を出す]: FrameAudioQuery::validate
 #[cfg_attr(doc, doc(alias = "voicevox_ensure_compatible"))]
 pub fn ensure_compatible(score: &Score, frame_audio_query: &FrameAudioQuery) -> crate::Result<()> {
     let ValidatedScore { notes } = score.try_into()?;
@@ -128,12 +123,41 @@ impl FrameAudioQuery {
             .map(|&FramePhoneme { frame_length, .. }| {
                 typeshare::usize_from_u53_saturated(frame_length)
             })
-            .sum()
+            .fold(0, usize::saturating_add)
     }
 
-    /// 現在は何もしない。
+    /// フレームごとの音声合成用のクエリを検証する。
+    ///
+    /// # Warnings
+    ///
+    /// [`tension`](Self::tension)の長さが[`FramePhoneme::frame_length`]の合計と異なる場合、
+    /// [`WARN`](tracing::Level::WARN)レベルのログを出す。次の破壊的変更リリースからエラーになる予定。
     #[cfg_attr(doc, doc(alias = "voicevox_frame_audio_query_validate"))]
-    pub fn validate(&self) {}
+    pub fn validate(&self) {
+        let expected = self.total_frame_length();
+        let actual = self.tension.len();
+        if actual != expected {
+            warn!(
+                "length of `tension` should equal the total frame length: \
+                 expected {expected}, got {actual}. This will be an error in the next breaking release"
+            );
+        }
+    }
+
+    pub(crate) fn warn_for_duplicate_seeds(&self) {
+        let duplicates = self
+            .phonemes
+            .iter()
+            .filter_map(|p| Some(p.seeding?.seed))
+            .duplicates()
+            .sorted_unstable()
+            .collect::<Vec<_>>();
+        if !duplicates.is_empty() {
+            warn!(
+                "同じ楽譜内で指定されたシード値が重複しています。シード値は {duplicates:?} です。"
+            );
+        }
+    }
 
     pub(crate) fn warn_for_f0_len(&self) {
         let expected = self.total_frame_length();
@@ -413,6 +437,7 @@ mod tests {
                 f0: [].into(),
                 volume: [].into(),
                 phonemes: phonemes.into(),
+                tension: vec![typed_floats::tf32::ZERO.into(); N],
                 volume_scale: positive_finite_f32!(1.),
                 output_sampling_rate: Default::default(),
                 output_stereo: true,
@@ -424,6 +449,7 @@ mod tests {
                 phoneme: phoneme.parse().unwrap(),
                 frame_length: 1u8.into(),
                 note_id: None,
+                seeding: None,
             }
         }
     }

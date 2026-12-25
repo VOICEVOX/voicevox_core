@@ -64,6 +64,14 @@ class VoiceModelFile:
         :attr:`close` および :attr:`__exit__` の後でも利用可能。
         """
         ...
+    @property
+    def sampling_rate(self) -> int:
+        """
+        モデルが出力する波形のサンプリングレート（Hz）。リサンプリング前の値を返す。
+
+        :attr:`close` および :attr:`__exit__` の後でも利用可能。
+        """
+        ...
     def __enter__(self) -> "VoiceModelFile": ...
     def __exit__(self, exc_type, exc_value, traceback) -> None: ...
 

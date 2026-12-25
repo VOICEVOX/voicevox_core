@@ -49,15 +49,32 @@ public final class FramePhoneme implements Cloneable {
   @Nullable
   public String noteId;
 
+  /**
+   * 音高・音量の推論に使う乱数のシード設定。
+   *
+   * <p>対応するモデルでクエリを生成すると、音素ごとに異なるシード値とオフセット{@code 0}が設定される。{@code
+   * null}の場合は推論のたびに新しいシード値を使う。非対応のモデルでは無視される。
+   */
+  @Expose @Nullable public Seeding seeding;
+
   private FramePhoneme() {
     phoneme = "";
     frameLength = 0;
   }
 
   public FramePhoneme(@Nonnull String phoneme, long frameLength, @Nullable String noteId) {
+    this(phoneme, frameLength, noteId, null);
+  }
+
+  public FramePhoneme(
+      @Nonnull String phoneme,
+      long frameLength,
+      @Nullable String noteId,
+      @Nullable Seeding seeding) {
     this.phoneme = phoneme;
     this.frameLength = frameLength;
     this.noteId = noteId;
+    this.seeding = seeding;
   }
 
   /**
@@ -87,7 +104,8 @@ public final class FramePhoneme implements Cloneable {
 
     return phoneme.equals(other.phoneme)
         && frameLength == other.frameLength
-        && (noteId == null ? other.noteId == null : noteId.equals(other.noteId));
+        && (noteId == null ? other.noteId == null : noteId.equals(other.noteId))
+        && (seeding == null ? other.seeding == null : seeding.equals(other.seeding));
   }
 
   @Override
@@ -96,6 +114,7 @@ public final class FramePhoneme implements Cloneable {
     ret.phoneme = phoneme;
     ret.frameLength = frameLength;
     ret.noteId = noteId;
+    ret.seeding = seeding == null ? null : seeding.clone();
     return ret;
   }
 

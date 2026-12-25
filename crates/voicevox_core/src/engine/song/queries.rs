@@ -13,7 +13,7 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, Unexpected},
 };
-use typed_floats::{NonNaNFinite, PositiveFinite};
+use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 use typeshare::U53;
 
 use crate::{
@@ -364,7 +364,11 @@ impl<'de> Deserialize<'de> for OptionalLyric {
 ///
 /// [Serde]: serde
 /// [データのシリアライゼーション]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/serialization.md
-#[derive(Clone, PartialEq, PartialOrd, Debug, Deserialize, Serialize)]
+///
+/// # Validation
+///
+/// [`Deserialize`]時には各フィールド間の整合性を検証しない。デシリアライズ後に[`validate`](Self::validate)で確認できる。
+#[derive(Clone, PartialEq, PartialOrd, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct FrameAudioQuery {
@@ -376,6 +380,12 @@ pub struct FrameAudioQuery {
 
     /// 音素のリスト。
     pub phonemes: Vec<FramePhoneme>,
+
+    /// フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。
+    ///
+    /// [`FramePhoneme::frame_length`]の合計と同じ長さにする。デシリアライズ時に省略すると全フレームが`0.0`になる。
+    /// 長さが異なる場合は[`validate`](Self::validate)で警告を出し、推論時に不足分を`0.0`で補い、余分な末尾の値を無視する。
+    pub tension: Vec<NonNaNFinite<f32>>,
 
     /// 全体の音量。
     ///
@@ -405,6 +415,45 @@ pub struct FrameAudioQuery {
     pub output_stereo: bool,
 }
 
+impl<'de> Deserialize<'de> for FrameAudioQuery {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Fields {
+            f0: Vec<PositiveFinite<f32>>,
+            volume: Vec<NonNaNFinite<f32>>,
+            phonemes: Vec<FramePhoneme>,
+            #[serde(default, with = "serde_with::rust::unwrap_or_skip")]
+            tension: Option<Vec<NonNaNFinite<f32>>>,
+            volume_scale: PositiveFinite<f32>,
+            output_sampling_rate: SamplingRate,
+            output_stereo: bool,
+        }
+
+        let fields = Fields::deserialize(deserializer)?;
+        let mut query = Self {
+            f0: fields.f0,
+            volume: fields.volume,
+            phonemes: fields.phonemes,
+            tension: vec![],
+            volume_scale: fields.volume_scale,
+            output_sampling_rate: fields.output_sampling_rate,
+            output_stereo: fields.output_stereo,
+        };
+        if let Some(tension) = fields.tension {
+            query.tension = tension;
+        } else {
+            let len = query.total_frame_length();
+            query
+                .tension
+                .try_reserve_exact(len)
+                .map_err(de::Error::custom)?;
+            query.tension.resize(len, tf32::ZERO.into());
+        }
+        Ok(query)
+    }
+}
+
 impl From<&'_ FrameAudioQuery> for serde_json::Value {
     fn from(value: &'_ FrameAudioQuery) -> Self {
         serde_json::to_value(value).expect("all of the fields should be always serializable")
@@ -423,12 +472,28 @@ pub struct FramePhoneme {
 
     /// 音符のID。
     pub note_id: Option<NoteId>,
+
+    /// 音高・音量の推論に使う乱数のシード設定。
+    ///
+    /// 対応するモデルでクエリを生成すると、音素ごとに異なるシード値とオフセット`0`が設定される。
+    /// `None`の場合は推論のたびに新しいシード値を使う。非対応のモデルでは無視される。
+    pub seeding: Option<Seeding>,
 }
 
 impl From<&'_ FramePhoneme> for serde_json::Value {
     fn from(value: &'_ FramePhoneme) -> Self {
         serde_json::to_value(value).expect("all of the fields should be always serializable")
     }
+}
+
+/// 音素ごとの乱数のシード設定。`seed`と`offset`はどちらも必須。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Deserialize, Serialize)]
+pub struct Seeding {
+    /// 乱数シード値。同じ楽譜内で重複すると、オフセットにかかわらず音高・音量の再推論時に警告が出る。
+    pub seed: i32,
+
+    /// シード値から生成される乱数列の開始位置を何フレームずらすか。負の値も指定できる。
+    pub offset: i32,
 }
 
 /// 音符のID。
@@ -815,7 +880,65 @@ mod tests {
     use itertools::iproduct;
     use rstest::rstest;
 
-    use super::key::Key;
+    use super::{FrameAudioQuery, FramePhoneme, Key, Seeding};
+
+    #[test]
+    fn seeding_requires_both_seed_and_offset() {
+        for seeding in [
+            serde_json::json!({"seed": 0}),
+            serde_json::json!({"offset": 0}),
+        ] {
+            let phoneme = serde_json::json!({
+                "phoneme": "pau", "frame_length": 1, "seeding": seeding,
+            });
+            assert!(serde_json::from_value::<FramePhoneme>(phoneme).is_err());
+        }
+    }
+
+    #[test]
+    fn frame_audio_query_defaults_and_round_trip() {
+        let mut json = serde_json::json!({
+            "f0": [],
+            "volume": [],
+            "phonemes": [
+                { "phoneme": "pau", "frame_length": 2 },
+                { "phoneme": "a", "frame_length": 1, "seeding": { "seed": i32::MIN, "offset": 0 } },
+            ],
+            "volumeScale": 1.,
+            "outputSamplingRate": 48000,
+            "outputStereo": false,
+        });
+        let mut query = serde_json::from_value::<FrameAudioQuery>(json.clone()).unwrap();
+        query.validate();
+        assert_eq!(query.tension, [0., 0., 0.]);
+        assert_eq!(query.phonemes[0].seeding, None);
+        assert_eq!(
+            query.phonemes[1].seeding,
+            Some(Seeding {
+                seed: i32::MIN,
+                offset: 0
+            })
+        );
+
+        query.phonemes[1].seeding.as_mut().unwrap().offset = -123;
+        query.tension[0] = (-0.5).try_into().unwrap();
+        let encoded = serde_json::Value::from(&query);
+        assert_eq!(encoded["phonemes"][1]["seeding"]["offset"], -123);
+        assert_eq!(encoded["tension"], serde_json::json!([-0.5, 0., 0.]));
+        assert_eq!(
+            query,
+            serde_json::from_value::<FrameAudioQuery>(encoded).unwrap()
+        );
+
+        for len in [0, 2, 4] {
+            json["tension"] = serde_json::json!(vec![0.; len]);
+            let query = serde_json::from_value::<FrameAudioQuery>(json.clone()).unwrap();
+            query.validate();
+            assert_eq!(query.tension.len(), len);
+        }
+        json["tension"] = serde_json::Value::Null;
+        assert!(serde_json::from_value::<FrameAudioQuery>(json).is_err());
+    }
 
     #[test]
     fn key_new_works() {

@@ -1,6 +1,50 @@
+import logging
+
 import pytest
 import voicevox_core
-from voicevox_core import FrameAudioQuery, FramePhoneme, Note, Score
+from voicevox_core import FrameAudioQuery, FramePhoneme, Note, Score, Seeding
+
+
+@pytest.mark.parametrize("kwargs", [{"seed": 0}, {"offset": 0}])
+def test_seeding_requires_both_seed_and_offset(kwargs: dict[str, int]) -> None:
+    with pytest.raises(TypeError):
+        Seeding(**kwargs)
+
+
+def test_frame_query_defaults_and_validation() -> None:
+    phoneme = FramePhoneme("pau", 2)
+    query = frame_audio_query([phoneme])
+    assert phoneme.seeding is None
+    assert query.tension == [0.0, 0.0]
+    phoneme.seeding = Seeding(seed=-(2**31), offset=-1)
+    query.tension = [-0.5, 0.5]
+    query.validate()
+
+    phoneme.seeding.offset = 2**31
+    with pytest.raises(voicevox_core.InvalidQueryError):
+        phoneme.validate()
+    phoneme.seeding.offset = 2**31 - 1
+    query.tension = [float("nan"), 0.0]
+    with pytest.raises(voicevox_core.InvalidQueryError):
+        query.validate()
+
+
+@pytest.mark.parametrize("length", [0, 1, 2, 3])
+def test_tension_length_warning(length: int, caplog: pytest.LogCaptureFixture) -> None:
+    query = frame_audio_query([FramePhoneme("pau", 2)])
+    query.tension = [0.5] * length
+    query.validate()
+    voicevox_core.ensure_compatible(Score([Note(2, "")]), query)
+
+    warnings = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "tension" in r.getMessage()
+    ]
+    assert len(warnings) == (0 if length == 2 else 2)
+    for warning in warnings:
+        assert f"expected 2, got {length}" in warning
+        assert "next breaking release" in warning
 
 
 def test_compatible() -> None:

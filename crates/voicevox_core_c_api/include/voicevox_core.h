@@ -1202,9 +1202,9 @@ VoicevoxResultCode voicevox_note_validate(const char *note_json);
 /**
  * 与えられたJSONが`FrameAudioQuery`型として不正であるときエラーを返す。
  *
- * 不正であるとは、以下の条件を満たすことである。
+ * JSONとして不正な場合、もしくは[Rust APIの`FrameAudioQuery`型]としてデシリアライズできない場合にエラーになる。
  *
- * - [Rust APIの`FrameAudioQuery`型]としてデシリアライズ不可、もしくはJSONとして不正。
+ * `tension`が指定されていて、その長さが音素の合計フレーム数と異なる場合は警告を出す。次の破壊的変更リリースからエラーになる予定。
  *
  * [Rust APIの`FrameAudioQuery`型]: ../rust_api/voicevox_core/struct.FrameAudioQuery.html
  *
@@ -1356,6 +1356,20 @@ void voicevox_voice_model_file_id(const struct VoicevoxVoiceModelFile *model,
 __declspec(dllimport)
 #endif
 char *voicevox_voice_model_file_create_metas_json(const struct VoicevoxVoiceModelFile *model);
+
+/**
+ * ::VoicevoxVoiceModelFile からモデルが出力する波形のサンプリングレートを取得する。
+ *
+ * @param [in] model 音声モデル
+ *
+ * @returns リサンプリング前のサンプリングレート（Hz）
+ *
+ * \orig-impl{voicevox_voice_model_file_sampling_rate}
+ */
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+uint32_t voicevox_voice_model_file_sampling_rate(const struct VoicevoxVoiceModelFile *model);
 
 /**
  * ::VoicevoxVoiceModelFile を、所有しているファイルディスクリプタを閉じた上で<b>破棄</b>(_destruct_)する。ファイルの削除(_delete_)<b>ではない</b>。

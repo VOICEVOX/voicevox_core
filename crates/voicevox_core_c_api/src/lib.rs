@@ -972,9 +972,9 @@ pub unsafe extern "C" fn voicevox_note_validate(note_json: *const c_char) -> Voi
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 与えられたJSONが`FrameAudioQuery`型として不正であるときエラーを返す。
 ///
-/// 不正であるとは、以下の条件を満たすことである。
+/// JSONとして不正な場合、もしくは[Rust APIの`FrameAudioQuery`型]としてデシリアライズできない場合にエラーになる。
 ///
-/// - [Rust APIの`FrameAudioQuery`型]としてデシリアライズ不可、もしくはJSONとして不正。
+/// `tension`が指定されていて、その長さが音素の合計フレーム数と異なる場合は警告を出す。次の破壊的変更リリースからエラーになる予定。
 ///
 /// [Rust APIの`FrameAudioQuery`型]: ../rust_api/voicevox_core/struct.FrameAudioQuery.html
 ///
@@ -1056,7 +1056,8 @@ pub unsafe extern "C" fn voicevox_ensure_compatible(
 
     into_result_code_with_error((|| {
         let score = &Score::validate_json(score_json)?;
-        let frame_audio_query = &FrameAudioQuery::validate_json(frame_audio_query_json)?;
+        let frame_audio_query =
+            &FrameAudioQuery::from_json_without_validation(frame_audio_query_json)?;
         voicevox_core::ensure_compatible(score, frame_audio_query).map_err(Into::into)
     })())
 }
@@ -1213,6 +1214,22 @@ pub extern "C" fn voicevox_voice_model_file_create_metas_json(
 ) -> *mut c_char {
     init_logger_once(LibMode::Pub);
     C_STRING_DROP_CHECKER.whitelist(model.metas()).into_raw()
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::VoicevoxVoiceModelFile からモデルが出力する波形のサンプリングレートを取得する。
+///
+/// @param [in] model 音声モデル
+///
+/// @returns リサンプリング前のサンプリングレート（Hz）
+///
+/// \orig-impl{voicevox_voice_model_file_sampling_rate}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_voice_model_file_sampling_rate(
+    model: *const VoicevoxVoiceModelFile,
+) -> u32 {
+    init_logger_once(LibMode::Pub);
+    model.body().sampling_rate().get()
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
@@ -2503,7 +2520,8 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_f0(
         let frame_audio_query_json = unsafe { CStr::from_ptr(frame_audio_query_json) };
 
         let score = &Score::validate_json(score_json)?;
-        let frame_audio_query = &FrameAudioQuery::validate_json(frame_audio_query_json)?;
+        let frame_audio_query =
+            &FrameAudioQuery::from_json_without_validation(frame_audio_query_json)?;
 
         let f0 = synthesizer
             .body()
@@ -2561,7 +2579,8 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_volume(
 
         // SAFETY: The safety contract must be upheld by the caller.
         let frame_audio_query_json = unsafe { CStr::from_ptr(frame_audio_query_json) };
-        let frame_audio_query = &FrameAudioQuery::validate_json(frame_audio_query_json)?;
+        let frame_audio_query =
+            &FrameAudioQuery::from_json_without_validation(frame_audio_query_json)?;
 
         let volume = synthesizer
             .body()
@@ -2625,7 +2644,8 @@ pub unsafe extern "C" fn voicevox_synthesizer_frame_synthesis(
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let frame_audio_query_json = unsafe { CStr::from_ptr(frame_audio_query_json) };
-        let frame_audio_query = &FrameAudioQuery::validate_json(frame_audio_query_json)?;
+        let frame_audio_query =
+            &FrameAudioQuery::from_json_without_validation(frame_audio_query_json)?;
 
         let output = synthesizer
             .body()
