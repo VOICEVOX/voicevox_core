@@ -12,7 +12,6 @@ use crate::{
 use super::{
     super::{
         acoustic_feature_extractor::{NonPauBaseVowel, OptionalConsonant, PhonemeCode},
-        sampling_rate::SamplingRate,
         validate::Validate as _,
     },
     queries::{FrameAudioQuery, FramePhoneme, Key, Note, NoteId, OptionalLyric, Score},
@@ -132,19 +131,9 @@ impl FrameAudioQuery {
             .sum()
     }
 
-    /// 次の状態に対して[`WARN`]レベルのログを出す。
-    ///
-    /// - [`output_sampling_rate`]が`24000`以外の値（将来的に解消予定）。
-    ///
-    /// [`WARN`]: tracing::Level::WARN
-    /// [`output_sampling_rate`]: Self::output_sampling_rate
-    /// [#762]: https://github.com/VOICEVOX/voicevox_core/issues/762
+    /// 現在は何もしない。
     #[cfg_attr(doc, doc(alias = "voicevox_frame_audio_query_validate"))]
-    pub fn validate(&self) {
-        if self.output_sampling_rate != SamplingRate::default() {
-            warn!("`output_sampling_rate` should be `DEFAULT_SAMPLING_RATE`");
-        }
-    }
+    pub fn validate(&self) {}
 
     pub(crate) fn warn_for_f0_len(&self) {
         let expected = self.total_frame_length();

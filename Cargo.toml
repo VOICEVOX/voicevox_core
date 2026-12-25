@@ -94,6 +94,7 @@ reqwest = "0.13.1"
 rprompt = "2.1.1"
 rstest = "0.15.0"
 rstest_reuse = "0.6.0"
+rubato = { version = "5.1.1", default-features = false }
 rustversion = "1.0.22"
 scraper = "0.25.0"
 semver = "1.0.14"

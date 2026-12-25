@@ -23,6 +23,17 @@
 [#1517]: https://github.com/VOICEVOX/voicevox_core/pull/1517
 -->
 
+### Added
+
+- 正式なリサンプリング機能が備わります。正しいWAVフォーマットを出力できる範囲内で、`AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に任意の値が設定できるようになります ([#1511])。
+    - 既知の問題（[#1512]）ではありますが、`output_sampling_rate`に極端に大きな値を設定するとオーバーフローにより正しくないWAVが出力されます。エンドユーザーに`output_sampling_rate`を設定させる場合はご留意ください。
+    - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出るようになります。本バージョン時点ではリサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
+
+### Changed
+
+- \[Rust\] 依存ライブラリが変化します ([#1511])。
+    - \[normal\] \[追加\] `rubato@5`: `^5.1.1` (`default-features = false`)
+
 ## [0.17.2] - 2026-12-24 (+09:00)
 
 主な変更点とその解説については、[GitHub Releaseの本文](https://github.com/VOICEVOX/voicevox_core/releases/tag/0.17.2)をご覧ください。
@@ -1672,6 +1683,8 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1504]: https://github.com/VOICEVOX/voicevox_core/pull/1504
 [#1505]: https://github.com/VOICEVOX/voicevox_core/pull/1505
 [#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
+[#1511]: https://github.com/VOICEVOX/voicevox_core/pull/1511
+[#1512]: https://github.com/VOICEVOX/voicevox_core/issues/1512
 [#1516]: https://github.com/VOICEVOX/voicevox_core/pull/1516
 [#1518]: https://github.com/VOICEVOX/voicevox_core/pull/1518
 [#1520]: https://github.com/VOICEVOX/voicevox_core/pull/1520
