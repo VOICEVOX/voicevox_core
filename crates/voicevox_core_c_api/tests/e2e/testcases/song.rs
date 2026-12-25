@@ -319,9 +319,9 @@ impl assert_cdylib::TestCase for TestCase {
         #[serde(rename_all = "camelCase")]
         struct FrameAudioQuery {
             f0: Vec<serde_json::Value>,
+            tension: Vec<f32>,
             volume: Vec<serde_json::Value>,
             phonemes: Vec<FramePhoneme>,
-            tension: Vec<f32>,
             output_sampling_rate: u32,
             output_stereo: bool,
         }

@@ -375,17 +375,17 @@ pub struct FrameAudioQuery {
     /// フレームごとの基本周波数。
     pub f0: Vec<PositiveFinite<f32>>,
 
-    /// フレームごとの音量。
-    pub volume: Vec<NonNaNFinite<f32>>,
-
-    /// 音素のリスト。
-    pub phonemes: Vec<FramePhoneme>,
-
     /// フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。
     ///
     /// [`FramePhoneme::frame_length`]の合計と同じ長さにする。デシリアライズ時に省略すると全フレームが`0.0`になる。
     /// 長さが異なる場合は[`validate`](Self::validate)で警告を出し、推論時に不足分を`0.0`で補い、余分な末尾の値を無視する。
     pub tension: Vec<NonNaNFinite<f32>>,
+
+    /// フレームごとの音量。
+    pub volume: Vec<NonNaNFinite<f32>>,
+
+    /// 音素のリスト。
+    pub phonemes: Vec<FramePhoneme>,
 
     /// 全体の音量。
     ///
@@ -421,10 +421,10 @@ impl<'de> Deserialize<'de> for FrameAudioQuery {
         #[serde(rename_all = "camelCase")]
         struct Fields {
             f0: Vec<PositiveFinite<f32>>,
-            volume: Vec<NonNaNFinite<f32>>,
-            phonemes: Vec<FramePhoneme>,
             #[serde(default, with = "serde_with::rust::unwrap_or_skip")]
             tension: Option<Vec<NonNaNFinite<f32>>>,
+            volume: Vec<NonNaNFinite<f32>>,
+            phonemes: Vec<FramePhoneme>,
             volume_scale: PositiveFinite<f32>,
             output_sampling_rate: SamplingRate,
             output_stereo: bool,
@@ -433,9 +433,9 @@ impl<'de> Deserialize<'de> for FrameAudioQuery {
         let fields = Fields::deserialize(deserializer)?;
         let mut query = Self {
             f0: fields.f0,
+            tension: vec![],
             volume: fields.volume,
             phonemes: fields.phonemes,
-            tension: vec![],
             volume_scale: fields.volume_scale,
             output_sampling_rate: fields.output_sampling_rate,
             output_stereo: fields.output_stereo,

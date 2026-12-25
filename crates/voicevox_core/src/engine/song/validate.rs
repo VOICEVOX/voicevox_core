@@ -435,9 +435,9 @@ mod tests {
         fn frame_audio_query<const N: usize>(phonemes: [FramePhoneme; N]) -> FrameAudioQuery {
             FrameAudioQuery {
                 f0: [].into(),
+                tension: vec![typed_floats::tf32::ZERO.into(); N],
                 volume: [].into(),
                 phonemes: phonemes.into(),
-                tension: vec![typed_floats::tf32::ZERO.into(); N],
                 volume_scale: positive_finite_f32!(1.),
                 output_sampling_rate: Default::default(),
                 output_stereo: true,

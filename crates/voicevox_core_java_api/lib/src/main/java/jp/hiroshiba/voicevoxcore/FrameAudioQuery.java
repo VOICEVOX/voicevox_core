@@ -32,14 +32,14 @@ public final class FrameAudioQuery {
   /** フレームごとの基本周波数。 */
   @Expose @Nonnull public float[] f0;
 
+  /** フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。{@code null}の場合は全フレームを0.0として扱う。 */
+  @Expose @Nullable public float[] tension;
+
   /** フレームごとの音量。 */
   @Expose @Nonnull public float[] volume;
 
   /** 音素のリスト。 */
   @Expose @Nonnull public List<FramePhoneme> phonemes;
-
-  /** フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。{@code null}の場合は全フレームを0.0として扱う。 */
-  @Expose @Nullable public float[] tension;
 
   /** 全体の音量。 */
   @Expose public float volumeScale;
@@ -66,21 +66,21 @@ public final class FrameAudioQuery {
       float volumeScale,
       int outputSamplingRate,
       boolean outputStereo) {
-    this(f0, volume, phonemes, null, volumeScale, outputSamplingRate, outputStereo);
+    this(f0, null, volume, phonemes, volumeScale, outputSamplingRate, outputStereo);
   }
 
   public FrameAudioQuery(
       @Nonnull float[] f0,
+      @Nullable float[] tension,
       @Nonnull float[] volume,
       @Nonnull List<FramePhoneme> phonemes,
-      @Nullable float[] tension,
       float volumeScale,
       int outputSamplingRate,
       boolean outputStereo) {
     this.f0 = f0;
+    this.tension = tension;
     this.volume = volume;
     this.phonemes = phonemes;
-    this.tension = tension;
     this.volumeScale = volumeScale;
     this.outputSamplingRate = outputSamplingRate;
     this.outputStereo = outputStereo;
@@ -98,8 +98,8 @@ public final class FrameAudioQuery {
    *       <li>JSONへのシリアライズが不可。
    *           <ul>
    *             <li>{@link #f0}の要素がNaNもしくは±infinity。
-   *             <li>{@link #volume}の要素がNaNもしくは±infinity。
    *             <li>{@link #tension}の要素がNaNもしくは±infinity。
+   *             <li>{@link #volume}の要素がNaNもしくは±infinity。
    *             <li>{@link #volumeScale}がNaNもしくは±infinity。
    *           </ul>
    *       <li><a

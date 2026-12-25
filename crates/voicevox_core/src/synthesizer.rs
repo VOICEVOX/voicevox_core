@@ -667,9 +667,9 @@ trait AsInner {
 
         Ok(FrameAudioQuery {
             f0: f0s,
+            tension,
             volume: volumes,
             phonemes: frame_phonemes,
-            tension,
             volume_scale: positive_finite_f32!(1.),
             output_sampling_rate: SamplingRate(inferer.sampling_rate()),
             output_stereo: false,
@@ -5545,10 +5545,10 @@ mod tests {
         );
 
         let empty_query = crate::FrameAudioQuery {
-            phonemes: vec![],
             f0: vec![],
-            volume: vec![],
             tension: vec![],
+            volume: vec![],
+            phonemes: vec![],
             ..frame_audio_query
         };
         let wav = synthesizer
