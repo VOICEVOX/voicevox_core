@@ -427,7 +427,6 @@ impl<'de> Deserialize<'de> for FrameAudioQuery {
         #[serde(rename_all = "camelCase")]
         struct Fields {
             f0: Vec<PositiveFinite<f32>>,
-            #[serde(default, with = "serde_with::rust::unwrap_or_skip")]
             tension: Option<Vec<NonNaNFinite<f32>>>,
             volume: Vec<NonNaNFinite<f32>>,
             phonemes: Vec<FramePhoneme>,
@@ -962,8 +961,6 @@ mod tests {
             query.validate();
             assert_eq!(query.tension.len(), len);
         }
-        json["tension"] = serde_json::Value::Null;
-        assert!(serde_json::from_value::<FrameAudioQuery>(json).is_err());
     }
 
     #[test]
