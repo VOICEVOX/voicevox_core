@@ -52,11 +52,13 @@ public final class FramePhoneme implements Cloneable {
   /**
    * 音高・音量の生成に使う乱数のシード設定。
    *
-   * <p>対応するモデルで{@link FrameAudioQuery}を生成すると、音素ごとに異なるシード値が設定される。{@code null}の場合は毎回ランダムなシードが使われる。
+   * <p>{@code null}の場合は毎回ランダムなシードが使われる。
    *
    * <p>古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には{@link StyleMeta}からわかるようになる予定。仕様は<a
    * href="https://github.com/VOICEVOX/voicevox_project/issues/102">VOICEVOX/voicevox_project#102</a>にて策定中。<a
    * href="https://github.com/VOICEVOX/voicevox_vvm">VOICEVOX/voicevox_vvm</a>にてリリースされている最新の音声モデルファイルはすべて対応済み。
+   *
+   * <p>対応するモデルで{@link FrameAudioQuery}を生成するときに、ランダムな{@link Seeding#seed シード値}で設定される。
    */
   @Expose @Nullable public Seeding seeding;
 

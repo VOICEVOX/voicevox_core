@@ -888,13 +888,14 @@ class FramePhoneme:
     """
     音高・音量の生成に使う乱数のシード設定。
 
-    対応するモデルで :class:`FrameAudioQuery` を生成すると、音素ごとに異なるシード値が設定される。
     ``None`` の場合は毎回ランダムなシードが使われる。
 
     古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には
     :class:`StyleMeta` からわかるようになる予定。仕様は
     `VOICEVOX/voicevox_project#102 <https://github.com/VOICEVOX/voicevox_project/issues/102>`__ にて策定中。
     `VOICEVOX/voicevox_vvm <https://github.com/VOICEVOX/voicevox_vvm>`__ にてリリースされている最新の音声モデルファイルはすべて対応済み。
+
+    対応するモデルで :class:`FrameAudioQuery` を生成するときに、ランダムな :attr:`シード値 <Seeding.seed>` で設定される。
     """
 
     def validate(self) -> None:

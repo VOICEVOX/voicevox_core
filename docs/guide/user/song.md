@@ -111,9 +111,13 @@ wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 
 ## 音素ごとの乱数シード
 
-音高・音量の生成に使う乱数のシード設定（[`Seeding`]）は、音素ごとに[`FramePhoneme.seeding`]で指定します。古い形式の音声モデルに含まれるスタイルでは、この設定は無視されます。
+音高・音量の生成に使う乱数のシード設定（[`Seeding`]）は、音素ごとに[`FramePhoneme.seeding`]で指定します。
 
-対応するモデルで`FrameAudioQuery`を生成すると、音素ごとに異なる乱数シード値（`seed`）が設定されます。乱数列のオフセット（`offset`）には`0`が設定されます。
+`seeding`が`None`（JSONでは`null`または省略）の音素には、毎回ランダムなシードが使われます。
+
+古い形式の音声モデルに含まれるスタイルでは、この設定は無視されます。
+
+対応するモデルで[`FrameAudioQuery`]を生成するときに、各音素にランダムな[シード値]（`seed`）が設定されます。乱数列のオフセット（`offset`）には`0`が設定されます。
 
 同じ楽譜とクエリで音高と音量を再生成すると、各音素の`seeding`から同じ乱数列を再現できます。波形の生成には`seeding`を使わないため、同じクエリから合成しても波形が変わることがあります。
 
@@ -123,7 +127,7 @@ wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 { "phoneme": "a", "frame_length": 45, "seeding": { "seed": 42, "offset": -1 } }
 ```
 
-`seeding`が`None`（JSONでは`null`または省略）の音素には、毎回ランダムなシードが使われます。同じ楽譜内で`seed`が重複すると、`offset`にかかわらず音高・音量の再生成時に警告ログが出ます。
+同じ楽譜内で`seed`が重複すると、`offset`にかかわらず音高・音量の再生成時に警告ログが出ます。
 
 ## 音高の補正
 
@@ -227,6 +231,7 @@ flowchart TD;
 [`FramePhoneme.note_id`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.FramePhoneme.note_id
 [`FramePhoneme.seeding`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.FramePhoneme.seeding
 [`Seeding`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.Seeding
+[シード値]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.Seeding.seed
 [種類]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.StyleType
 [VOICEVOXエディタの音域調整機能]: https://voicevox.hiroshiba.jp/how_to_use/#音域調整
 [`Synthesizer.create_sing_frame_audio_query`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/blocking/index.html#voicevox_core.blocking.Synthesizer.create_sing_frame_audio_query
