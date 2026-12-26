@@ -22,10 +22,9 @@
 - 正式なリサンプリング機能が備わります。正しいWAVフォーマットを出力できる範囲内で、`AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に任意の値が設定できるようになります ([#1511])。
     - 既知の問題（[#1512]）ではありますが、`output_sampling_rate`に極端に大きな値を設定するとオーバーフローにより正しくないWAVが出力されます。エンドユーザーに`output_sampling_rate`を設定させる場合はご留意ください。
     - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出るようになります。本バージョン時点ではリサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
-- バージョン0.17.2で読み込みに対応した新形式（`vvm_format_version=3`）のVVMを使って歌声を合成できるようになります ([#1499], [#1513], [#1517])。
-    - `VoiceModelFile::sampling_rate`で、音声モデルが出力する波形のサンプリングレート（Hz）を取得できるようになります。従来の形式のVVMでも利用できます。
-    - V2の歌唱モデルで、`FramePhoneme.seeding`による音素ごとの乱数シードの指定と、`FrameAudioQuery.tension`によるフレームごとのテンションの調整ができるようになります。
-    - `tension`の長さが音素の合計フレーム数と異なる場合は警告が出ます。次の破壊的変更リリース（バージョン0.18.0）からエラーになる予定です。
+- 新形式（`vvm_format_version=3`）のVVMを使って歌唱音声合成ができるようになります ([#1499], [#1517], [#1513])。
+- `FramePhoneme::seeding`と`FrameAudioQuery::tension`が追加されます。[VOICEVOX/voicevox\_vvm]からリリースされる新形式（`vvm_format_version=3`）のVVMに対してのみ機能し、従来形式のVVMでは無視されます ([#1499], [#1517], [#1513])。
+- `VoiceModelFile::sampling_rate`が追加されます ([#1513])。
 
 ### Changed
 
