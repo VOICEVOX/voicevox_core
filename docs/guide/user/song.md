@@ -111,17 +111,19 @@ wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 
 ## 音素ごとの乱数シード
 
-乱数シードに対応するモデルでクエリを生成すると、各音素の`FramePhoneme.seeding`には楽譜内で重複しないシード値（`seed`）とオフセット（`offset`）が設定されます。クエリ生成時の`offset`は`0`です。
+音高・音量の生成に使う乱数のシード設定（[`Seeding`]）は、音素ごとに[`FramePhoneme.seeding`]で指定します。古い形式の音声モデルに含まれるスタイルでは、この設定は無視されます。
 
-同じ楽譜とクエリで音高と音量を再推論すると、各音素の`seeding`から同じ乱数列を再現できます。波形の生成には`seeding`を使わないため、同じクエリから合成しても波形が変わることがあります。
+対応するモデルで`FrameAudioQuery`を生成すると、音素ごとに異なる乱数シード値（`seed`）が設定されます。乱数列のオフセット（`offset`）には`0`が設定されます。
 
-`seeding`を自分で指定する場合は、`seed`と`offset`の両方が必須です。どちらも符号付き32ビット整数です。`offset`は乱数列の開始位置をフレーム単位でずらす値で、負の値も指定できます。
+同じ楽譜とクエリで音高と音量を再生成すると、各音素の`seeding`から同じ乱数列を再現できます。波形の生成には`seeding`を使わないため、同じクエリから合成しても波形が変わることがあります。
+
+`seeding`を自分で指定する場合は、`seed`と`offset`の両方が必須です。どちらも符号付き32ビット整数です。`offset`は、シード値から生成される乱数列を先頭から何フレーム分ずらして使うかを表します。負の値も指定できます。
 
 ```json
 { "phoneme": "a", "frame_length": 45, "seeding": { "seed": 42, "offset": -1 } }
 ```
 
-`seeding`を`None`（JSONでは`null`または省略）にした音素には、推論のたびに新しいシード値を使います。複数の音素に同じ`seed`を指定すると、`offset`が異なっていても音高・音量の再推論時に警告が出ます。
+`seeding`が`None`（JSONでは`null`または省略）の音素には、毎回ランダムなシードが使われます。同じ楽譜内で`seed`が重複すると、`offset`にかかわらず音高・音量の再生成時に警告ログが出ます。
 
 ## 音高の補正
 
@@ -223,6 +225,8 @@ flowchart TD;
 [`Note.id`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.Note.id
 [`FrameAudioQuery`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.FrameAudioQuery
 [`FramePhoneme.note_id`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.FramePhoneme.note_id
+[`FramePhoneme.seeding`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.FramePhoneme.seeding
+[`Seeding`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.Seeding
 [種類]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.StyleType
 [VOICEVOXエディタの音域調整機能]: https://voicevox.hiroshiba.jp/how_to_use/#音域調整
 [`Synthesizer.create_sing_frame_audio_query`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/blocking/index.html#voicevox_core.blocking.Synthesizer.create_sing_frame_audio_query

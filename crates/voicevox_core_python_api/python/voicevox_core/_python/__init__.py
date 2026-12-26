@@ -836,15 +836,28 @@ class Score:
 
 @dataclasses.dataclass
 class Seeding:
-    """音素ごとの乱数のシード設定。 ``seed`` と ``offset`` はどちらも必須。"""
+    """
+    音素ごとの乱数のシード設定。
+
+    .. seealso:: :attr:`FramePhoneme.seeding`
+    """
 
     seed: int
     """
-    符号付き32ビット整数のシード値。同じ楽譜内で重複すると、オフセットにかかわらず音高・音量の再推論時に警告が出る。
+    乱数シード値。符号付き32ビット整数。
+
+    同じ :class:`楽譜 <Score>` 内で重複すると、 :attr:`offset` にかかわらず音高・音量の再生成時に
+    ``logging.WARNING`` レベルのログが出る。
     """
 
     offset: int
-    """シード値から生成される乱数列の開始位置を何フレームずらすか。負の値も指定できる符号付き32ビット整数。"""
+    """
+    乱数列のオフセット。符号付き32ビット整数。
+
+    シード値から生成される乱数列を先頭から何フレーム分ずらして使うかを表す。
+
+    :class:`FrameAudioQuery` の生成時には ``0`` が設定される。
+    """
 
 
 @dataclasses.dataclass
@@ -873,9 +886,15 @@ class FramePhoneme:
 
     seeding: Seeding | None = None
     """
-    音高・音量の推論に使う乱数のシード設定。
-    対応するモデルでクエリを生成すると、音素ごとに異なるシード値とオフセット ``0`` が設定される。
-    ``None`` の場合は推論のたびに新しいシード値を使う。非対応のモデルでは無視される。
+    音高・音量の生成に使う乱数のシード設定。
+
+    対応するモデルで :class:`FrameAudioQuery` を生成すると、音素ごとに異なるシード値が設定される。
+    ``None`` の場合は毎回ランダムなシードが使われる。
+
+    古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には
+    :class:`StyleMeta` からわかるようになる予定。仕様は
+    `VOICEVOX/voicevox_project#102 <https://github.com/VOICEVOX/voicevox_project/issues/102>`__ にて策定中。
+    `VOICEVOX/voicevox_vvm <https://github.com/VOICEVOX/voicevox_vvm>`__ にてリリースされている最新の音声モデルファイルはすべて対応済み。
     """
 
     def validate(self) -> None:

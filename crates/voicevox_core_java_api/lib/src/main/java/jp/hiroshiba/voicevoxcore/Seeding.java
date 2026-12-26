@@ -9,13 +9,27 @@ import com.google.gson.annotations.Expose;
 import com.google.gson.annotations.JsonAdapter;
 import java.lang.reflect.Type;
 
-/** 音素ごとの乱数のシード設定。{@link #seed}と{@link #offset}はどちらも必須。 */
+/**
+ * 音素ごとの乱数のシード設定。
+ *
+ * @see FramePhoneme#seeding
+ */
 @JsonAdapter(Seeding.Deserializer.class)
 public final class Seeding implements Cloneable {
-  /** 乱数シード値。同じ楽譜内で重複すると、オフセットにかかわらず音高・音量の再推論時に警告が出る。 */
+  /**
+   * 乱数シード値。
+   *
+   * <p>同じ{@link Score 楽譜}内で重複すると、{@link #offset}にかかわらず音高・音量の再生成時に{@code WARN}レベルのログが出る。
+   */
   @Expose public int seed;
 
-  /** シード値から生成される乱数列の開始位置を何フレームずらすか。負の値も指定できる。 */
+  /**
+   * 乱数列のオフセット。
+   *
+   * <p>シード値から生成される乱数列を先頭から何フレーム分ずらして使うかを表す。
+   *
+   * <p>{@link FrameAudioQuery}の生成時には{@code 0}が設定される。
+   */
   @Expose public int offset;
 
   public Seeding(int seed, int offset) {

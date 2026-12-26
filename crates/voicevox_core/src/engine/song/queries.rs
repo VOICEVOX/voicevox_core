@@ -375,10 +375,16 @@ pub struct FrameAudioQuery {
     /// フレームごとの基本周波数。
     pub f0: Vec<PositiveFinite<f32>>,
 
-    /// フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。
+    /// フレームごとのテンション。
     ///
-    /// [`FramePhoneme::frame_length`]の合計と同じ長さにする。デシリアライズ時に省略すると全フレームが`0.0`になる。
-    /// 長さが異なる場合は[`validate`](Self::validate)で警告を出し、推論時に不足分を`0.0`で補い、余分な末尾の値を無視する。
+    /// 古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には[`StyleMeta`]からわかるようになる予定。仕様は[VOICEVOX/voicevox_project#102]にて策定中。
+    ///
+    /// # Serde
+    ///
+    /// デシリアライズ時はオプショナルで、デフォルトは`[0.0; フレーム数]`。
+    ///
+    /// [`StyleMeta`]: crate::StyleMeta
+    /// [VOICEVOX/voicevox_project#102]: https://github.com/VOICEVOX/voicevox_project/issues/102
     pub tension: Vec<NonNaNFinite<f32>>,
 
     /// フレームごとの音量。
@@ -473,10 +479,16 @@ pub struct FramePhoneme {
     /// 音符のID。
     pub note_id: Option<NoteId>,
 
-    /// 音高・音量の推論に使う乱数のシード設定。
+    /// 音高・音量の生成に使う乱数のシード設定。
     ///
-    /// 対応するモデルでクエリを生成すると、音素ごとに異なるシード値とオフセット`0`が設定される。
-    /// `None`の場合は推論のたびに新しいシード値を使う。非対応のモデルでは無視される。
+    /// 対応するモデルで[`FrameAudioQuery`]を生成すると、音素ごとに異なるシード値が設定される。
+    /// `None`の場合は毎回ランダムなシードが使われる。
+    ///
+    /// 古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には[`StyleMeta`]からわかるようになる予定。仕様は[VOICEVOX/voicevox_project#102]にて策定中。[VOICEVOX/voicevox\_vvm]にてリリースされている最新の音声モデルファイルはすべて対応済み。
+    ///
+    /// [`StyleMeta`]: crate::StyleMeta
+    /// [VOICEVOX/voicevox_project#102]: https://github.com/VOICEVOX/voicevox_project/issues/102
+    /// [VOICEVOX/voicevox\_vvm]: https://github.com/VOICEVOX/voicevox_vvm
     pub seeding: Option<Seeding>,
 }
 
@@ -486,13 +498,25 @@ impl From<&'_ FramePhoneme> for serde_json::Value {
     }
 }
 
-/// 音素ごとの乱数のシード設定。`seed`と`offset`はどちらも必須。
+/// 音素ごとの乱数のシード設定。
+///
+/// [`FramePhoneme::seeding`]を参照。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Deserialize, Serialize)]
 pub struct Seeding {
-    /// 乱数シード値。同じ楽譜内で重複すると、オフセットにかかわらず音高・音量の再推論時に警告が出る。
+    /// 乱数シード値。
+    ///
+    /// 同じ[楽譜]内で重複すると、[`offset`]にかかわらず音高・音量の再生成時に[`WARN`]レベルのログが出る。
+    ///
+    /// [楽譜]: Score
+    /// [`offset`]: Self::offset
+    /// [`WARN`]: tracing::Level::WARN
     pub seed: i32,
 
-    /// シード値から生成される乱数列の開始位置を何フレームずらすか。負の値も指定できる。
+    /// 乱数列のオフセット。
+    ///
+    /// シード値から生成される乱数列を先頭から何フレーム分ずらして使うかを表す。
+    ///
+    /// [`FrameAudioQuery`]の生成時には`0`が設定される。
     pub offset: i32,
 }
 
