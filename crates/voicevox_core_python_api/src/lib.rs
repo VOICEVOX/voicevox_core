@@ -957,9 +957,10 @@ mod blocking {
             Ok(synthesizer.is_gpu_mode())
         }
 
-        fn metas(&self) -> PyResult<ToDataclass<VoiceModelMeta>> {
+        fn metas(&self, py: Python<'_>) -> PyResult<ToDataclass<VoiceModelMeta>> {
             let synthesizer = self.synthesizer.read()?;
-            Ok(synthesizer.metas().into())
+            // `load_voice_model`がロックを持ったままログを出す（GILを取る）ことがあるので、GILを手放して待つ
+            Ok(py.detach(|| synthesizer.metas()).into())
         }
 
         #[pyo3(signature = (model, *, on_existing = Default::default()))]
@@ -981,17 +982,16 @@ mod blocking {
         }
 
         fn unload_voice_model(&self, voice_model_id: Uuid, py: Python<'_>) -> PyResult<()> {
-            self.synthesizer
-                .read()?
-                .unload_voice_model(voice_model_id.into())
+            let synthesizer = self.synthesizer.read()?;
+            // `metas`と同様
+            py.detach(|| synthesizer.unload_voice_model(voice_model_id.into()))
                 .into_py_result(py)
         }
 
-        fn is_loaded_voice_model(&self, voice_model_id: Uuid) -> PyResult<bool> {
-            Ok(self
-                .synthesizer
-                .read()?
-                .is_loaded_voice_model(voice_model_id.into()))
+        fn is_loaded_voice_model(&self, voice_model_id: Uuid, py: Python<'_>) -> PyResult<bool> {
+            let synthesizer = self.synthesizer.read()?;
+            // `metas`と同様
+            Ok(py.detach(|| synthesizer.is_loaded_voice_model(voice_model_id.into())))
         }
 
         fn create_audio_query_from_kana(
