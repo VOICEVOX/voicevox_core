@@ -7,7 +7,7 @@ pub use crate::{
     core::metas::merge as merge_metas,
     core::noise::generate_initial_noises,
     dim::AUDIO_FEATURE_BINS,
-    engine::audio_length::AudioSegmentation,
+    engine::audio_length::{AudioSegmentation, InvalidAudioSegmentationError},
     engine::talk::{
         DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK,
         user_dict::{DEFAULT_WORD_TYPE, InvalidWordError},
