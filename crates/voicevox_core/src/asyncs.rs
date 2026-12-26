@@ -1,6 +1,6 @@
 //! 非同期操作の実装の切り替えを行う。
 //!
-//! 「[ブロッキング版API]」と「[非同期版API]」との違いはここに集約される…予定。現在は[`crate::voice_model`]のみで利用している。
+//! 「[ブロッキング版API]」と「[非同期版API]」との違いはここに集約される…予定。
 //!
 //! # Motivation
 //!
@@ -24,6 +24,12 @@ use futures_util::ready;
 pub(crate) trait Async: 'static {
     type Mutex<T: Send + Sync + Unpin>: Mutex<T>;
     type RoFile: AsyncRead + AsyncSeek + Send + Sync + Unpin;
+
+    /// ブロッキング操作を非同期化する。
+    fn unblock<T, F>(f: F) -> impl Future<Output = T> + Send
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static;
 
     /// ファイルを読み取り専用(RO)で開く。
     ///
@@ -55,6 +61,14 @@ pub(crate) enum SingleTasked {}
 impl Async for SingleTasked {
     type Mutex<T: Send + Sync + Unpin> = StdMutex<T>;
     type RoFile = StdFile;
+
+    async fn unblock<T, F>(f: F) -> T
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        f()
+    }
 
     async fn open_file_ro(path: impl AsRef<Path>) -> io::Result<Self::RoFile> {
         std::fs::File::open(path).map(StdFile)
@@ -119,6 +133,14 @@ pub(crate) enum BlockingThreadPool {}
 impl Async for BlockingThreadPool {
     type Mutex<T: Send + Sync + Unpin> = async_lock::Mutex<T>;
     type RoFile = AsyncRoFile;
+
+    async fn unblock<T, F>(f: F) -> T
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        blocking::unblock(f).await
+    }
 
     async fn open_file_ro(path: impl AsRef<Path>) -> io::Result<Self::RoFile> {
         AsyncRoFile::open(path).await

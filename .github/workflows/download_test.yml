@@ -133,9 +133,13 @@ jobs:
               additional_libraries/cublasLt64_*.dll
               additional_libraries/cudart64_*.dll
               additional_libraries/cudnn64_*.dll
-              additional_libraries/cudnn_adv_infer64_*.dll
-              additional_libraries/cudnn_cnn_infer64_*.dll
-              additional_libraries/cudnn_ops_infer64_*.dll
+              additional_libraries/cudnn_adv64_*.dll
+              additional_libraries/cudnn_cnn64_*.dll
+              additional_libraries/cudnn_engines_precompiled64_*.dll
+              additional_libraries/cudnn_engines_runtime_compiled64_*.dll
+              additional_libraries/cudnn_graph64_*.dll
+              additional_libraries/cudnn_heuristic64_*.dll
+              additional_libraries/cudnn_ops64_*.dll
               additional_libraries/cufft64_*.dll
               additional_libraries/curand64_*.dll
             check_not_exists_items: |

@@ -201,9 +201,6 @@ class SynthesisStream(Iterator[bytes]):
         ------
         StopIteration
             要素が無い場合。
-        StyleNotFoundError
-            利用中の音声モデルが :attr:`アンロード <Synthesizer.unload_voice_model>`
-            されていた場合。
         RunModelError
             推論に失敗した、または推論結果が異常だった場合。
         """
@@ -276,12 +273,22 @@ class Synthesizer:
         ...
     def unload_voice_model(self, voice_model_id: VoiceModelId | UUID) -> None:
         """
-        音声モデルの読み込みを解除する。
+        指定された音声モデルをこの ``Synthesizer`` から取り除く。
+
+        音声モデルを取り除くことでメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+
+        - 指定された音声モデルを使った処理が実行中。
+        - 指定された音声モデルを使った :class:`SynthesisStream` が、空ではない状態で存在している。
 
         Parameters
         ----------
         voice_model_id
             音声モデルID。
+
+        Raises
+        ------
+        ModelNotFoundError
+            指定された音声モデルがこの ``Synthesizer`` になかった場合。
         """
         ...
     def is_loaded_voice_model(self, voice_model_id: VoiceModelId | UUID) -> bool:
@@ -464,9 +471,17 @@ class Synthesizer:
         """
         :class:`AudioQuery` から中間表現である :class:`AudioFeature` を生成する。
 
+        :attr:`audio_query.output_sampling_rate <voicevox_core.AudioQuery.output_sampling_rate>`
+        が ``24000`` 以外の値の場合 ``logging.WARNING``
+        レベルのログを出す。 :meth:`render` は ``output_sampling_rate``
+        に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから
+        ``output_sampling_rate``
+        を無視するようになる予定。リサンプリングをしながらストリーミング音声合成を行いたいときは
+        :meth:`streaming_synthesis` を使うこと。
+
         .. warning::
 
-            ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの
+            ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの
             `ストリーミング音声合成 <https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成>`_
             を参照。
 
@@ -487,6 +502,11 @@ class Synthesizer:
     def render(self, audio: AudioFeatureSlice | AudioFeature) -> bytes:
         """
         :class:`AudioFeatureSlice` からPCM形式の音声バイナリを生成する。
+
+        :meth:`create_audio_feature` の説明の通り、現時点では
+        :attr:`AudioQuery.output_sampling_rate <voicevox_core.AudioQuery.output_sampling_rate>`
+        に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから ``output_sampling_rate``
+        を無視するようになる予定。
 
         Parameters
         ----------
@@ -597,8 +617,8 @@ class Synthesizer:
         InvalidQueryError
             ``audio_query`` が :attr:`不正 <voicevox_core.AudioQuery.validate>` な場合。
         StyleNotFoundError
-            ``style_id`` に対応する :attr:`"streaming_talk" <voicevox_core.StyleType>`
-            のスタイルが見つからなかった場合。
+            ``style_id`` に対応するスタイルが見つからないか、そのスタイルが
+            :attr:`"streaming_talk" <voicevox_core.StyleType>` に対応していない場合。
         RunModelError
             推論に失敗した、または推論結果が異常だった場合。
 
@@ -651,10 +671,9 @@ class Synthesizer:
         ...     assert h.getnchannels() == (2 if query.output_stereo else 1)
         ...     assert h.getsampwidth() == struct.calcsize("h")
         ...     assert h.getframerate() == query.output_sampling_rate
-        ...     if query.output_sampling_rate == 24000:
-        ...         assert h.getnframes() == (
-        ...             query.frame_length() * int(24000 / FRAME_RATE)
-        ...         )
+        ...     assert h.getnframes() == round(
+        ...         query.frame_length() * query.output_sampling_rate / FRAME_RATE
+        ...     )
         ...     assert h.readframes(1) == b""
         """
         ...

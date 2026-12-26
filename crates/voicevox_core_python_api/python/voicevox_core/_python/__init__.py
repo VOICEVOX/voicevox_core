@@ -56,7 +56,7 @@ VoiceModelId = NewType("VoiceModelId", UUID)
 """
 音声モデルID。
 
-``Synthesizer`` はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+``Synthesizer`` はこのIDをキーとして、音声モデルの挿入・削除を行う。
 
 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。 `VOICEVOX/voicevox_vvm <https://github.com/VOICEVOX/voicevox_vvm>`_ で管理されているVVMでは、次の方針が取られている。
 
@@ -266,13 +266,21 @@ def _(mode: AccelerationMode):
 
 OnExistingVoiceModelId: TypeAlias = Literal["ERROR", "RELOAD", "SKIP"] | _Reserved
 """
-``Synthesizer::load_voice_model`` の実行時に、同じ ``id`` の ``VoiceModelFile`` が既に読み込まれていたときのふるまい。
+``Synthesizer.load_voice_model`` の実行時に、同じ ``id`` の ``VoiceModelFile`` が既に読み込まれていたときのふるまい。
 
 ============= =============================================
 値            説明
 ``"ERROR"``   エラー。デフォルトのふるまい。
-``"RELOAD"``  再読み込みする。VOICEVOX
+``"RELOAD"``  再読み込みする。
+
+              VOICEVOX
               COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る。
+
+              ただし以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
+
+              - 指定された音声モデルを使った処理が実行中。
+              - 指定された音声モデルを使った ``SynthesisStream``
+                が、空ではない状態で存在している。
 ``"SKIP"``    スキップする。
 ``_Reserved`` 将来のために予約されている値。この値が存在することは決してない。
               ``str`` のサブタイプであるため、 ``OnExistingVoiceModelId`` を ``str`` として
@@ -467,15 +475,9 @@ class AudioQuery:
             - :attr:`output_sampling_rate` が以下の値をとる。
                 - ``0`` 以下の値。
                 - :math:`2^{32}-1` を超過する値。
-                - ``24000`` の倍数以外 (将来的に解消予定。cf. |audio-query-validate-issue762|_)。
         - :attr:`accent_phrases` の要素のうちいずれかが |audio-query-validate-accent-phrase-validate|_ 。
 
         送出するエラーは |audio-query-validate-invalid-query-error|_ 。
-
-        また次の状態に対しては |audio-query-validate-logging-warning|_
-        レベルのログを出す。将来的にはエラーになる予定。
-
-        - :attr:`output_sampling_rate` が ``24000`` 以外の値（エラーと同様将来的に解消予定）。
 
         .. |audio-query-validate-invalid-query-error| replace:: ``InvalidQueryError``
         .. _audio-query-validate-invalid-query-error: #voicevox_core.InvalidQueryError
@@ -483,10 +485,6 @@ class AudioQuery:
         .. _audio-query-rust-ty: ../../../rust_api/voicevox_core/struct.AudioQuery.html
         .. |audio-query-validate-accent-phrase-validate| replace:: 不正
         .. _audio-query-validate-accent-phrase-validate: #voicevox_core.AccentPhrase.validate
-        .. |audio-query-validate-issue762| replace:: #762
-        .. _audio-query-validate-issue762: https://github.com/VOICEVOX/voicevox_core/issues/762
-        .. |audio-query-validate-logging-warning| replace:: ``WARNING``
-        .. _audio-query-validate-logging-warning: https://docs.python.org/3/library/logging.html#logging.WARNING
         """
         _validate_audio_query(self)
 
@@ -928,18 +926,15 @@ class FrameAudioQuery:
             - :attr:`f0` の要素がNaN、infinity、もしくは負。
             - :attr:`volume` の要素がNaNもしくは±infinity。
             - :attr:`volume_scale` がNaN、infinity、もしくは負。
-            - :attr:`output_sampling_rate` 以下の値をとる。
+            - :attr:`output_sampling_rate` が以下の値をとる。
                 - ``0`` 以下の値。
                 - :math:`2^{32}-1` を超過する値。
-                - ``24000`` の倍数以外 (将来的に解消予定。cf. |frame-audio-query-validate-issue762|_)。
         - :attr:`phonemes` の要素のうちいずれかが |frame-audio-query-validate-frame-phoneme-validate|_ 。
 
         送出するエラーは |frame-audio-query-validate-invalid-query-error|_ 。
 
         .. |frame-audio-query-rust-ty| replace:: Rust APIの ``FrameAudioQuery`` 型
         .. _frame-audio-query-rust-ty: ../../../rust_api/voicevox_core/struct.FrameAudioQuery.html
-        .. |frame-audio-query-validate-issue762| replace:: #762
-        .. _frame-audio-query-validate-issue762: https://github.com/VOICEVOX/voicevox_core/issues/762
         .. |frame-audio-query-validate-frame-phoneme-validate| replace:: 不正
         .. _frame-audio-query-validate-frame-phoneme-validate: #voicevox_core.FramePhoneme.validate
         .. |frame-audio-query-validate-invalid-query-error| replace:: ``InvalidQueryError``

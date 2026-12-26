@@ -1,19 +1,49 @@
 use crate::{
-    StyleId, StyleType, VoiceModelId,
+    StyleId, VoiceModelId,
     assert::assert_send_sync,
-    core::devices::DeviceAvailabilities,
+    core::{devices::DeviceAvailabilities, status::StyleNotFoundError},
     engine::{
         song::queries::Key,
         talk::{KanaParseError, user_dict::InvalidWordError},
     },
-    frame::DEFAULT_SAMPLING_RATE,
 };
 //use engine::
 use duplicate::duplicate_item;
-use itertools::Itertools as _;
-use std::{collections::BTreeSet, fmt::Debug, path::PathBuf};
+use std::{fmt::Debug, path::PathBuf, sync::OnceLock};
 use thiserror::Error;
 use uuid::Uuid;
+
+#[derive(Clone, Copy)]
+pub struct ApiNamesInErrorMessages {
+    pub synthesizer_unload_voice_model: ApiNameInErrorMessages,
+}
+
+impl ApiNamesInErrorMessages {
+    pub fn get() -> Self {
+        *API_NAMES_IN_ERROR_MESSAGES.get_or_init(|| Self {
+            synthesizer_unload_voice_model: ApiNameInErrorMessages::Some(
+                "Synthesizer::unload_voice_model",
+            ),
+        })
+    }
+
+    /// # Panics
+    ///
+    /// 既にsetされているとパニックする。
+    pub fn set(names: Self) {
+        API_NAMES_IN_ERROR_MESSAGES
+            .set(names)
+            .unwrap_or_else(|_| panic!("already set"));
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum ApiNameInErrorMessages {
+    Some(&'static str),
+    Na,
+}
+
+static API_NAMES_IN_ERROR_MESSAGES: OnceLock<ApiNamesInErrorMessages> = OnceLock::new();
 
 /// VOICEVOX COREのエラー。
 #[derive(Error, Debug)]
@@ -23,6 +53,7 @@ pub struct Error(#[from] pub(crate) ErrorRepr);
 #[duplicate_item(
     E;
     [ LoadModelError ];
+    [ StyleNotFoundError ];
     [ KanaParseError ];
     [ InvalidWordError ];
 )]
@@ -50,7 +81,7 @@ impl Error {
                 LoadModelErrorKind::InvalidModelData => ErrorKind::InvalidModelData,
             },
             ErrorRepr::GetSupportedDevices(_) => ErrorKind::GetSupportedDevices,
-            ErrorRepr::StyleNotFound { .. } => ErrorKind::StyleNotFound,
+            ErrorRepr::StyleNotFound(_) => ErrorKind::StyleNotFound,
             ErrorRepr::ModelNotFound { .. } => ErrorKind::ModelNotFound,
             ErrorRepr::RunModel { .. } => ErrorKind::RunModel,
             ErrorRepr::AnalyzeText { .. } => ErrorKind::AnalyzeText,
@@ -87,19 +118,12 @@ pub(crate) enum ErrorRepr {
     #[error("サポートされているデバイス情報取得中にエラーが発生しました")]
     GetSupportedDevices(#[source] anyhow::Error),
 
-    #[error(
-        "`{style_id}` ([{style_types}])に対するスタイルが見つかりませんでした。音声モデルが\
-         読み込まれていないか、読み込みが解除されています",
-        style_types = style_types.iter().format(", ")
-    )]
-    StyleNotFound {
-        style_id: StyleId,
-        style_types: &'static BTreeSet<StyleType>,
-    },
+    #[error(transparent)]
+    StyleNotFound(#[from] StyleNotFoundError),
 
     #[error(
-        "`{model_id}`に対する音声モデルが見つかりませんでした。読み込まれていないか、読み込みが既\
-         に解除されています"
+        "`{model_id}`に対する音声モデルが見つかりませんでした。読み込まれていないか、既\
+         に取り除かれています"
     )]
     ModelNotFound { model_id: VoiceModelId },
 
@@ -173,7 +197,7 @@ pub enum ErrorKind {
     InvalidModelData,
     /// サポートされているデバイス情報取得に失敗した。
     GetSupportedDevices,
-    /// スタイルIDに対するスタイルが見つからなかった。
+    /// スタイルIDに対するスタイルが見つからなかった、または機能が不足している。
     StyleNotFound,
     /// 音声モデルIDに対する音声モデルが見つからなかった。
     ModelNotFound,
@@ -208,7 +232,7 @@ pub enum ErrorKind {
     __NonExhaustive,
 }
 
-pub(crate) type LoadModelResult<T> = std::result::Result<T, LoadModelError>;
+pub(crate) type LoadModelResult<T> = Result<T, LoadModelError>;
 
 /// 音声モデル読み込みのエラー。
 #[derive(Error, Debug)]
@@ -274,8 +298,8 @@ pub(crate) enum InvalidQueryErrorSource {
     #[error("アクセント位置はモーラ数を超過してはいけません")]
     TooLargeAccent,
 
-    #[error("0より大きい{DEFAULT_SAMPLING_RATE}の倍数でなければなりません")]
-    IsNotMultipleOfBaseSamplingRate,
+    #[error("0より大きい値でなければなりません")]
+    IsZero,
 
     #[error("lyricが空文字列の場合、keyはnullである必要があります。")]
     UnnecessaryKeyForPau,

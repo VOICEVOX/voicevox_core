@@ -155,7 +155,14 @@ enum VoicevoxOnExistingVoiceModelId
    */
   VOICEVOX_ON_EXISTING_VOICE_MODEL_ID_ERROR = 0,
   /**
-   * 再読み込みする。VOICEVOX COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る
+   * 再読み込みする。
+   *
+   * VOICEVOX
+   * COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る。
+   *
+   * ただし以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
+   *
+   * - 指定された音声モデルを使った処理が実行中。
    */
   VOICEVOX_ON_EXISTING_VOICE_MODEL_ID_RELOAD = 1,
   /**
@@ -198,7 +205,7 @@ enum VoicevoxResultCode
    */
   VOICEVOX_RESULT_INIT_INFERENCE_RUNTIME_ERROR = 29,
   /**
-   * スタイルIDに対するスタイルが見つからなかった
+   * スタイルIDに対するスタイルが見つからなかった、または機能が不足している
    */
   VOICEVOX_RESULT_STYLE_NOT_FOUND_ERROR = 6,
   /**
@@ -490,7 +497,7 @@ typedef struct VoicevoxLoadVoiceModelOptions {
 /**
  * 音声モデルID。
  *
- * ::VoicevoxSynthesizer はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+ * ::VoicevoxSynthesizer はこのIDをキーとして、音声モデルの挿入・削除を行う。
  *
  * 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。[VOICEVOX/voicevox_vvm]で管理されているVVMでは、次の方針が取られている。
  *
@@ -1073,11 +1080,6 @@ VoicevoxResultCode voicevox_audio_query_frame_length(const char *audio_query_jso
  * - `accent_phrases`の要素のうちいずれかが、 ::voicevox_accent_phrase_validate でエラーになる。
  *
  * [Rust APIの`AudioQuery`型]: ../rust_api/voicevox_core/struct.AudioQuery.html
- * [#762]: https://github.com/VOICEVOX/voicevox_core/issues/762
- *
- * 次の状態に対しては警告のログを出す。将来的にはエラーになる予定。
- *
- * - `outputSamplingRate`が`24000`以外の値（将来的に解消予定。cf. [#762]）。
  *
  * @param [in] audio_query_json `AudioQuery`型のJSON
  *
@@ -1205,10 +1207,6 @@ VoicevoxResultCode voicevox_note_validate(const char *note_json);
  * - [Rust APIの`FrameAudioQuery`型]としてデシリアライズ不可、もしくはJSONとして不正。
  *
  * [Rust APIの`FrameAudioQuery`型]: ../rust_api/voicevox_core/struct.FrameAudioQuery.html
- *
- * 次の状態に対しては警告のログを出す。将来的にはエラーになる予定。
- *
- * - `outputSamplingRate`が`24000`以外の値（将来的に解消予定）。
  *
  * @param [in] frame_audio_query_json `FrameAudioQuery`型のJSON
  *
@@ -1446,12 +1444,17 @@ VoicevoxResultCode voicevox_synthesizer_load_voice_model(const struct VoicevoxSy
                                                          struct VoicevoxLoadVoiceModelOptions options);
 
 /**
- * 音声モデルの読み込みを解除する。
+ * 指定された音声モデルを ::VoicevoxSynthesizer から取り除く。
+ *
+ * 音声モデルを取り除くことでメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+ *
+ * - 指定された音声モデルを使った処理が実行中。
  *
  * @param [in] synthesizer 音声シンセサイザ
  * @param [in] model_id 音声モデルID
  *
- * @returns 結果コード
+ * @returns 結果コード。エラーは
+ *          \ref VOICEVOX_RESULT_MODEL_NOT_FOUND_ERROR
  *
  * \safety{
  * - `model_id`は<a href="#voicevox-core-safety">読み込みについて有効</a>でなければならない。
@@ -1850,8 +1853,14 @@ VoicevoxResultCode voicevox_synthesizer_synthesis(const struct VoicevoxSynthesiz
  *
  * 生成した中間表現を解放するには ::voicevox_audio_feature_delete を使う。
  *
+ * `audio_query_json`で指定した`AudioQuery`の`outputSamplingRate`が`24000`以外の値の場合`WARN`レベルのログを出す。
+ * ::voicevox_synthesizer_render
+ * は`outputSamplingRate`に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
+ *
+ * C APIには、区間をまたいでリサンプリングできる`streaming_synthesis`に相当する関数はまだない。
+ *
  * > [!WARNING]
- * > ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
+ * > ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
  *
  * [ストリーミング音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成
  *
@@ -2043,6 +2052,8 @@ VoicevoxResultCode voicevox_audio_feature_slice_slice(struct VoicevoxAudioFeatur
 
 /**
  * ::VoicevoxAudioFeatureSlice から、16bit PCMで音声波形を生成する。
+ *
+ * ::voicevox_synthesizer_create_audio_feature の説明の通り、現時点では`AudioQuery`の`outputSamplingRate`に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
  *
  * 生成されたPCMデータが`0`バイトのとき、`output_pcm_length`には`0`が、`output_pcm`には ::voicevox_empty_bytes が書き込まれる。
  *

@@ -25,9 +25,12 @@ pub const DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK: bool = true;
 const FIX_VOWEL_LENGTH: PositiveFinite<f32> = positive_finite_f32!(0.15);
 
 pub(crate) fn initial_process<'query>(
-    accent_phrases: &[ValidatedAccentPhrase<'query>],
-) -> (Vec<ValidatedMora<'query>>, Vec<PhonemeCode>) {
-    let flatten_moras = to_flatten_moras(accent_phrases);
+    accent_phrases: &'query [ValidatedAccentPhrase<'query>],
+) -> (Vec<&'query ValidatedMora<'query>>, Vec<PhonemeCode>) {
+    let flatten_moras = accent_phrases
+        .iter()
+        .flat_map(|phrase| phrase.moras.iter().chain(&phrase.pause_mora))
+        .collect::<Vec<_>>();
 
     let mut phoneme_data_list = vec![PhonemeCode::MorablePau];
     for mora in flatten_moras.iter() {
@@ -38,27 +41,7 @@ pub(crate) fn initial_process<'query>(
     }
     phoneme_data_list.push(PhonemeCode::MorablePau);
 
-    return (flatten_moras, phoneme_data_list);
-
-    fn to_flatten_moras<'query>(
-        accent_phrases: &[ValidatedAccentPhrase<'query>],
-    ) -> Vec<ValidatedMora<'query>> {
-        let mut flatten_moras = Vec::new();
-
-        for ValidatedAccentPhrase {
-            moras, pause_mora, ..
-        } in accent_phrases
-        {
-            for mora in moras {
-                flatten_moras.push(mora.clone());
-            }
-            if let Some(pause_mora) = pause_mora {
-                flatten_moras.push(pause_mora.clone());
-            }
-        }
-
-        flatten_moras
-    }
+    (flatten_moras, phoneme_data_list)
 }
 
 pub(crate) fn split_mora(
@@ -73,6 +56,7 @@ pub(crate) fn split_mora(
         }
     }
 
+    // TODO: MSRVが1.100.0になったら`Vec::from_fn`で`vowel_indexes`と同じ長さの子音列を作る
     let mut consonant_phoneme_list = vec![OptionalConsonant::None];
     for i in 0..(vowel_indexes.len() - 1) {
         let prev = vowel_indexes[i];
@@ -300,7 +284,7 @@ impl ValidatedAudioQuery<'_> {
                 }
                 phoneme_length_list.push(vowel.length.into());
 
-                let f0_single = f32::from(pitch) * 2.0_f32.powf(pitch_scale);
+                let f0_single = f32::from(*pitch) * 2.0_f32.powf(pitch_scale);
                 f0_list.push(f0_single);
 
                 let bigger_than_zero = f0_single > 0.;

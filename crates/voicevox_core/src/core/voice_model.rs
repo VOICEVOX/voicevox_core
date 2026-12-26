@@ -2,6 +2,9 @@
 //!
 //! VVM ファイルの定義と形式は[ドキュメント](../../../docs/guide/dev/vvm.md)を参照。
 
+pub(crate) mod manifest;
+pub(super) mod versions;
+
 use std::{
     collections::HashMap,
     fmt::{self, Debug},
@@ -11,6 +14,7 @@ use std::{
 
 use anyhow::{Context as _, anyhow};
 use derive_more::From;
+use duplicate::duplicate;
 use easy_ext::ext;
 use enum_map::{Enum, EnumMap};
 use futures_io::{AsyncBufRead, AsyncRead, AsyncSeek};
@@ -29,16 +33,17 @@ use crate::{
 use super::{
     infer::{
         InferenceDomain,
-        domains::{
-            FrameDecodeDomain, InferenceDomainMap, SingingTeacherDomain, StreamingTalkDomain,
-            TalkDomain, inference_domain_map, inference_domain_map_values,
-        },
+        domains::{InferenceDomainMap, inference_domain_map, inference_domain_map_values},
     },
+    metas::ExtendedCharacter,
+};
+
+use self::{
     manifest::{
-        FormatVersion, Manifest, ManifestDomain, ManifestDomains, ModelFile, ModelFileType,
-        StyleIdToInnerVoiceId,
+        FormatVersion, Manifest, ManifestBody, ManifestDomain, ManifestDomains, ModelFile,
+        ModelFileType, StyleIdToInnerVoiceId,
     },
-    metas::{VoiceModelMetaSchemaV1, VoiceModelMetaSchemaV2},
+    versions::{v1::VoiceModelMetaV1, v2::VoiceModelMetaV2},
 };
 
 pub(super) type ModelBytesWithInnerVoiceIdsByDomain = inference_domain_map_values!(
@@ -47,7 +52,7 @@ pub(super) type ModelBytesWithInnerVoiceIdsByDomain = inference_domain_map_value
 
 /// 音声モデルID。
 ///
-/// `Synthesizer`はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+/// `Synthesizer`はこのIDをキーとして、音声モデルの挿入・削除を行う。
 ///
 /// 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。[VOICEVOX/voicevox_vvm]で管理されているVVMでは、次の方針が取られている。
 ///
@@ -122,18 +127,21 @@ impl<A: Async> Inner<A> {
                 source,
             )
         })?;
+
+        // TODO: `Manifest`への`Deserialize`実装をやめ、serde_ignoredを使いながらデシリアライズを
+        // 繰り返す方式にすることで知らないフィールドに対して警告を出す
         let manifest = serde_json::from_slice::<Manifest>(manifest)
             .map_err(|source| error(LoadModelErrorKind::InvalidModelFormat, source.into()))?;
 
         let metas = &async {
-            let idx = find_entry_index(manifest.metas_filename())?;
+            let idx = find_entry_index(&manifest.body.metas_filename)?;
             zip.read_file(idx).await
         }
         .await
         .map_err(|source| {
             error(
                 LoadModelErrorKind::ReadZipEntry {
-                    filename: manifest.metas_filename().clone(),
+                    filename: manifest.body.metas_filename.clone(),
                 },
                 source,
             )
@@ -146,7 +154,7 @@ impl<A: Async> Inner<A> {
             inference_model_entries_builder: |header| {
                 let VoiceModelHeader { manifest, .. } = &**header;
                 manifest
-                    .domains()
+                    .domains
                     .each_ref()
                     .map(inference_domain_map!(|manifest| find_entry_indices(
                         manifest,
@@ -250,8 +258,10 @@ impl<A: Async> Inner<A> {
         let InferenceDomainMap {
             talk,
             streaming_talk,
-            singing_teacher,
-            frame_decode,
+            singing_teacher_v1,
+            singing_teacher_v2,
+            frame_decode_v1,
+            frame_decode_v2,
         } = self.with_inference_model_entries(|inference_model_entries| {
             inference_model_entries
                 .each_ref()
@@ -299,7 +309,7 @@ impl<A: Async> Inner<A> {
         .await
         .transpose()?;
 
-        let singing_teacher = OptionFuture::from(singing_teacher.map(
+        let singing_teacher_v1 = OptionFuture::from(singing_teacher_v1.map(
             async |(entries, style_id_to_inner_voice_id)| {
                 let [
                     predict_sing_consonant_length,
@@ -323,13 +333,23 @@ impl<A: Async> Inner<A> {
         .await
         .transpose()?;
 
-        let frame_decode = OptionFuture::from(frame_decode.map(
+        let singing_teacher_v2 = OptionFuture::from(singing_teacher_v2.map(
             async |(entries, style_id_to_inner_voice_id)| {
-                let [sf_decode] = entries.into_array();
+                let [
+                    predict_sing_consonant_length,
+                    predict_sing_f0,
+                    predict_sing_volume,
+                ] = entries.into_array();
 
-                let sf_decode = read_file!(sf_decode);
+                let predict_sing_consonant_length = read_file!(predict_sing_consonant_length);
+                let predict_sing_f0 = read_file!(predict_sing_f0);
+                let predict_sing_volume = read_file!(predict_sing_volume);
 
-                let model_bytes = EnumMap::from_array([sf_decode]);
+                let model_bytes = EnumMap::from_array([
+                    predict_sing_consonant_length,
+                    predict_sing_f0,
+                    predict_sing_volume,
+                ]);
 
                 Ok((style_id_to_inner_voice_id, model_bytes))
             },
@@ -337,11 +357,30 @@ impl<A: Async> Inner<A> {
         .await
         .transpose()?;
 
+        duplicate! {
+            [
+                field;
+                [ frame_decode_v1 ];
+                [ frame_decode_v2 ];
+            ]
+            let field = OptionFuture::from(field.map(
+                async |(entries, style_id_to_inner_voice_id)| {
+                    let [sf_decode] = entries.into_array();
+                    let model_bytes = EnumMap::from_array([read_file!(sf_decode)]);
+                    Ok((style_id_to_inner_voice_id, model_bytes))
+                },
+            ))
+            .await
+            .transpose()?;
+        }
+
         Ok(InferenceDomainMap {
             talk,
             streaming_talk,
-            singing_teacher,
-            frame_decode,
+            singing_teacher_v1,
+            singing_teacher_v2,
+            frame_decode_v1,
+            frame_decode_v2,
         })
     }
 }
@@ -441,7 +480,7 @@ impl<R: AsyncBufRead + AsyncSeek + Unpin> async_zip::base::read::seek::ZipFileRe
 /// モデルの`[u8]`と分けて`Status`に渡す。
 #[derive(Debug)]
 pub(crate) struct VoiceModelHeader {
-    pub(super) manifest: Manifest,
+    pub(super) manifest: ManifestBody,
     /// メタ情報。
     ///
     /// `manifest`が対応していない`StyleType`のスタイルは含まれるべきではない。
@@ -457,33 +496,35 @@ impl VoiceModelHeader {
             source: Some(source),
         };
 
-        let metas = match manifest.vvm_format_version() {
-            FormatVersion::V1 => {
-                let data =
-                    serde_json::from_slice::<VoiceModelMetaSchemaV1>(metas).map_err(|source| {
-                        error(
-                            LoadModelErrorKind::InvalidModelFormat,
-                            anyhow::Error::from(source)
-                                .context(format!("{}が不正です", manifest.metas_filename())),
-                        )
-                    })?;
-                VoiceModelMeta::from_iter(data.into_iter().map(Into::into))
-            }
-            FormatVersion::V2 => {
-                let data =
-                    serde_json::from_slice::<VoiceModelMetaSchemaV2>(metas).map_err(|source| {
-                        error(
-                            LoadModelErrorKind::InvalidModelFormat,
-                            anyhow::Error::from(source)
-                                .context(format!("{}が不正です", manifest.metas_filename())),
-                        )
-                    })?;
-                VoiceModelMeta::from_iter(data.into_iter().map(Into::into))
+        let metas = {
+            let error = |source| {
+                error(
+                    LoadModelErrorKind::InvalidModelFormat,
+                    anyhow::Error::from(source)
+                        .context(format!("{}が不正です", manifest.body.metas_filename)),
+                )
+            };
+
+            match manifest.vvm_format_version {
+                FormatVersion::V1 => serde_json::from_slice::<VoiceModelMetaV1>(metas)
+                    .map_err(error)?
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                FormatVersion::V2 => {
+                    // VoiceModelMetaV2 == VoiceModelMeta
+                    serde_json::from_slice::<VoiceModelMetaV2>(metas).map_err(error)?
+                }
+                FormatVersion::LATEST => {
+                    serde_json::from_slice::<VoiceModelMeta>(metas).map_err(error)?
+                }
             }
         };
 
+        let manifest = manifest.body;
+
         manifest
-            .domains()
+            .domains
             .check_acceptable(&metas)
             .map_err(|style_type| {
                 error(
@@ -491,7 +532,7 @@ impl VoiceModelHeader {
                     anyhow!(
                         "{metas_filename}には`{style_type}`のスタイルが存在しますが、manifest.json\
                          での対応がありません",
-                        metas_filename = manifest.metas_filename(),
+                        metas_filename = manifest.metas_filename,
                     ),
                 )
             })?;
@@ -501,6 +542,17 @@ impl VoiceModelHeader {
             metas,
             path: path.to_owned(),
         })
+    }
+
+    pub(super) fn extended_metas(&self) -> Vec<ExtendedCharacter> {
+        self.metas
+            .iter()
+            .cloned()
+            .map(|meta| ExtendedCharacter {
+                meta,
+                sampling_rate: self.manifest.sampling_rate,
+            })
+            .collect()
     }
 }
 
@@ -521,8 +573,10 @@ impl ModelBytes {
 impl InferenceDomainMap<ManifestDomains> {
     /// manifestとして対応していない`StyleType`に対してエラーを返す。
     ///
-    /// `Status`はこのバリデーションを信頼し、`InferenceDomain`の不足時にパニックする。
-    fn check_acceptable(&self, metas: &[CharacterMeta]) -> std::result::Result<(), StyleType> {
+    /// `Status`はこのバリデーションを信頼し、`InferenceDomain`の不足時に[`StyleNotFoundError`]を出す。
+    ///
+    /// [`StyleNotFoundError`]: super::status::StyleNotFoundError
+    fn check_acceptable(&self, metas: &[CharacterMeta]) -> Result<(), StyleType> {
         let err = metas
             .iter()
             .flat_map(|CharacterMeta { styles, .. }| styles)
@@ -538,32 +592,30 @@ impl InferenceDomainMap<ManifestDomains> {
 
     /// メタ情報にタイプが`style_type`のスタイルが含まれることを許容するかどうか。
     ///
-    /// 例えば`self.singing_teacher`が`None`のとき、`StyleType::Sing`に対して`false`を返す。
+    /// 例えば`self.singing_teacher_v{1,2}`が`None`のとき、`StyleType::Sing`に対して`false`を返す。
     fn accepts(&self, style_type: StyleType) -> bool {
         let Self {
             talk,
             streaming_talk,
-            singing_teacher,
-            frame_decode,
+            singing_teacher_v1,
+            singing_teacher_v2,
+            frame_decode_v1,
+            frame_decode_v2,
         } = self;
 
-        return TalkDomain::contains(style_type).implies(|| talk.is_some())
-            && StreamingTalkDomain::contains(style_type).implies(|| streaming_talk.is_some())
-            && SingingTeacherDomain::contains(style_type).implies(|| singing_teacher.is_some())
-            && FrameDecodeDomain::contains(style_type).implies(|| frame_decode.is_some());
+        // FIXME: VOICEVOX/voicevox_project#102 をやるときに、
+        // visitor patternとかを活用してでもどうにかして`InferenceDomain::style_types`も置き換える
 
-        #[ext]
-        impl<D: InferenceDomain> D {
-            fn contains(style_type: StyleType) -> bool {
-                Self::style_types().contains(&style_type)
-            }
-        }
+        let any_version_of_singing_teacher =
+            singing_teacher_v1.is_some() || singing_teacher_v2.is_some();
+        let any_version_of_frame_decode = frame_decode_v1.is_some() || frame_decode_v2.is_some();
 
-        #[ext]
-        impl bool {
-            fn implies(self, other: impl FnOnce() -> Self) -> Self {
-                !self || other()
-            }
+        match style_type {
+            StyleType::Talk => talk.is_some(),
+            StyleType::SingingTeacher => any_version_of_singing_teacher,
+            StyleType::FrameDecode => any_version_of_frame_decode,
+            StyleType::Sing => any_version_of_singing_teacher && any_version_of_frame_decode,
+            StyleType::StreamingTalk => streaming_talk.is_some(),
         }
     }
 }
@@ -596,7 +648,7 @@ pub(crate) mod blocking {
         /// VVMファイルを閉じる。
         pub fn close(self) -> (VoiceModelId, VoiceModelMeta) {
             let heads = self.0.into_heads();
-            (*heads.header.manifest.id(), heads.header.metas.clone())
+            (heads.header.manifest.id, heads.header.metas.clone())
         }
 
         pub(crate) fn inner(&self) -> &Inner<SingleTasked> {
@@ -634,7 +686,7 @@ pub(crate) mod nonblocking {
         path::Path,
     };
 
-    use crate::{Result, VoiceModelMeta, assert::assert_send_sync, asyncs::BlockingThreadPool};
+    use crate::{VoiceModelMeta, assert::assert_send_sync, asyncs::BlockingThreadPool};
 
     use super::{Inner, VoiceModelId};
 
@@ -652,7 +704,7 @@ pub(crate) mod nonblocking {
 
     impl self::VoiceModelFile {
         /// VVMファイルを開く。
-        pub async fn open(path: impl AsRef<Path>) -> Result<Self> {
+        pub async fn open(path: impl AsRef<Path>) -> crate::Result<Self> {
             Inner::open(path).await.map(Self)
         }
 
@@ -660,7 +712,7 @@ pub(crate) mod nonblocking {
         pub async fn close(self) -> (VoiceModelId, VoiceModelMeta) {
             let heads = self.0.into_heads();
             heads.zip.into_inner().close().await;
-            (*heads.header.manifest.id(), heads.header.metas.clone())
+            (heads.header.manifest.id, heads.header.metas.clone())
         }
 
         pub(crate) fn inner(&self) -> &Inner<BlockingThreadPool> {
@@ -697,10 +749,49 @@ mod tests {
 
     use crate::{CharacterMeta, StyleType};
 
-    use super::super::{
-        infer::domains::{InferenceDomainMap, inference_domain_map},
+    use super::{
+        super::infer::domains::{InferenceDomainMap, inference_domain_map},
+        VoiceModelHeader,
         manifest::ManifestDomains,
     };
+
+    #[rstest]
+    #[case("frame_decode_v1", "sf_decode", 24000)]
+    #[case("frame_decode_v2", "sf_decode_v2", 48000)]
+    fn extended_metas_use_manifest_sampling_rate(
+        #[case] domain: &str,
+        #[case] operation: &str,
+        #[case] expected: u32,
+    ) {
+        let file = json!({ "type": "onnx", "filename": "model.onnx" });
+        let manifest = serde_json::from_value(json!({
+            "vvm_format_version": 3,
+            "id": uuid::Uuid::nil().to_string(),
+            "metas_filename": "metas.json",
+            "singing_teacher_v2": {
+                "predict_sing_consonant_length": file,
+                "predict_sing_f0_v2": file,
+                "predict_sing_volume_v2": file
+            },
+            (domain): { (operation): file }
+        }))
+        .unwrap();
+        let metas = serde_json::to_vec(&[character(&[
+            StyleType::SingingTeacher,
+            StyleType::FrameDecode,
+            StyleType::Sing,
+        ])])
+        .unwrap();
+        let header = VoiceModelHeader::new(manifest, &metas, "test.vvm".as_ref()).unwrap();
+
+        let rates: [_; _] = header.extended_metas()[0]
+            .styles()
+            .map(|style| style.sampling_rate.get())
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap();
+        assert_eq!([expected; 3], rates);
+    }
 
     #[rstest]
     #[case(
@@ -719,6 +810,15 @@ mod tests {
         Ok(())
     )]
     #[case(
+        &InferenceDomainMap {
+            singing_teacher_v2: Some(Default::default()),
+            frame_decode_v2: Some(Default::default()),
+            ..inference_domain_map!(None)
+        },
+        &[character(&[StyleType::Sing])],
+        Ok(())
+    )]
+    #[case(
         &inference_domain_map!(None),
         &[character(&[StyleType::Talk])],
         Err(())
@@ -726,7 +826,7 @@ mod tests {
     fn check_acceptable_works(
         #[case] manifest: &InferenceDomainMap<ManifestDomains>,
         #[case] metas: &[CharacterMeta],
-        #[case] expected: std::result::Result<(), ()>,
+        #[case] expected: Result<(), ()>,
     ) {
         let actual = manifest.check_acceptable(metas).map_err(|_| ());
         assert_eq!(expected, actual);

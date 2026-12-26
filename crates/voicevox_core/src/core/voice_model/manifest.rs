@@ -1,10 +1,10 @@
 use std::{
     collections::BTreeMap,
     fmt::{self, Debug, Display},
+    num::NonZero,
     sync::Arc,
 };
 
-use derive_getters::Getters;
 use derive_more::{Deref, Index};
 use derive_new::new;
 use enum_map::EnumMap;
@@ -13,15 +13,14 @@ use serde_with::{DisplayFromStr, serde_as};
 
 use crate::{StyleId, VoiceModelId};
 
-use super::infer::{
-    InferenceDomain,
-    domains::{
-        FrameDecodeDomain, InferenceDomainMap, SingingTeacherDomain, TalkDomain,
-        inference_domain_map_values,
+use super::{
+    super::infer::{
+        InferenceDomain,
+        domains::{InferenceDomainMap, inference_domain_map_values},
     },
+    versions::{v1::ManifestBodyV1, v2::ManifestBodyV2, v3::ManifestBodyV3},
 };
 
-// vvm_format_versionの値に応じたスキーマでパースし現行のManifestに詰めなおす
 impl<'de> Deserialize<'de> for Manifest {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -60,18 +59,23 @@ impl<'de> Deserialize<'de> for Manifest {
                     .ok_or_else(|| de::Error::missing_field("vvm_format_version"))?;
                 let content_value = serde_json::Value::Object(root);
 
-                match vvm_format_version {
-                    FormatVersion::V1 => {
-                        let data = ManifestSchemaV1::deserialize(content_value)
-                            .map_err(de::Error::custom)?;
-                        Ok(data.into())
-                    }
-                    FormatVersion::V2 => {
-                        let data = ManifestSchemaV2::deserialize(content_value)
-                            .map_err(de::Error::custom)?;
-                        Ok(data.into())
-                    }
-                }
+                let body = match vvm_format_version {
+                    FormatVersion::V1 => ManifestBodyV1::deserialize(content_value)
+                        .map_err(de::Error::custom)?
+                        .into(),
+                    FormatVersion::V2 => ManifestBodyV2::deserialize(content_value)
+                        .map_err(de::Error::custom)?
+                        .into(),
+                    FormatVersion::V3 => ManifestBodyV3::deserialize(content_value)
+                        .map_err(de::Error::custom)?
+                        .try_into()
+                        .map_err(de::Error::custom)?,
+                };
+
+                Ok(Manifest {
+                    vvm_format_version,
+                    body,
+                })
             }
         }
     }
@@ -96,10 +100,15 @@ impl Display for InnerVoiceId {
 }
 
 /// 現在有効なManifestのバージョン
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub(super) enum FormatVersion {
     V1,
     V2,
+    V3,
+}
+
+impl FormatVersion {
+    pub(super) const LATEST: Self = Self::V3;
 }
 
 impl<'de> Deserialize<'de> for FormatVersion {
@@ -111,6 +120,7 @@ impl<'de> Deserialize<'de> for FormatVersion {
         match v {
             1 => Ok(FormatVersion::V1),
             2 => Ok(FormatVersion::V2),
+            3 => Ok(FormatVersion::V3),
             _ => Err(de::Error::custom(format!(
                 "未知の形式です（`vvm_format_version={v}`）。新しいバージョンのVOICEVOX \
                  COREであれば対応しているかもしれません",
@@ -119,61 +129,19 @@ impl<'de> Deserialize<'de> for FormatVersion {
     }
 }
 
-/// voicevox_coreで使われているManifest
-#[derive(Debug, Getters)]
-pub(super) struct Manifest {
-    vvm_format_version: FormatVersion, // この値は固定ではない。バージョンに応じてmetasの構造やバリデーションが変化する。
-    pub(super) id: VoiceModelId,
-    metas_filename: String,
-    domains: InferenceDomainMap<ManifestDomains>,
+#[derive(Debug)]
+pub(in super::super) struct Manifest {
+    pub(super) vvm_format_version: FormatVersion,
+    pub(in super::super) body: ManifestBody,
 }
 
-/// 現行（vvm_format_version=2）のManifestスキーマ
-#[derive(Debug, Deserialize)]
-struct ManifestSchemaV2 {
-    vvm_format_version: FormatVersion,
-    id: VoiceModelId,
-    metas_filename: String,
-    #[serde(flatten)]
-    domains: InferenceDomainMap<ManifestDomains>,
-}
-
-impl From<ManifestSchemaV2> for Manifest {
-    fn from(schema: ManifestSchemaV2) -> Self {
-        Self {
-            vvm_format_version: schema.vvm_format_version,
-            id: schema.id,
-            metas_filename: schema.metas_filename,
-            domains: schema.domains,
-        }
-    }
-}
-
-/// 互換性維持のために残している旧式（vvm_format_version=1）のManifestスキーマ
-#[derive(Debug, Deserialize)]
-struct ManifestSchemaV1 {
-    vvm_format_version: FormatVersion,
-    id: VoiceModelId,
-    metas_filename: String,
-    talk: Option<ManifestDomain<TalkDomain>>,
-    singing_teacher: Option<ManifestDomain<SingingTeacherDomain>>,
-    frame_decode: Option<ManifestDomain<FrameDecodeDomain>>,
-}
-
-impl From<ManifestSchemaV1> for Manifest {
-    fn from(schema: ManifestSchemaV1) -> Self {
-        Self {
-            vvm_format_version: schema.vvm_format_version,
-            id: schema.id,
-            metas_filename: schema.metas_filename,
-            domains: InferenceDomainMap {
-                talk: schema.talk,
-                streaming_talk: None,
-                singing_teacher: schema.singing_teacher,
-                frame_decode: schema.frame_decode,
-            },
-        }
-    }
+#[derive(Debug)]
+pub(in super::super) struct ManifestBody {
+    pub(in super::super) id: VoiceModelId,
+    pub(super) metas_filename: String,
+    /// モデルが出力する波形のサンプリングレート（Hz）。
+    pub(super) sampling_rate: NonZero<u32>,
+    pub(super) domains: InferenceDomainMap<ManifestDomains>,
 }
 
 pub(super) type ManifestDomains = inference_domain_map_values!(for<D> Option<ManifestDomain<D>>);
@@ -225,33 +193,80 @@ pub(crate) struct StyleIdToInnerVoiceId(
 mod tests {
     use std::ops::Deref;
 
-    use crate::core::manifest::Manifest;
     use rstest::rstest;
+    use serde_json::json;
+
+    use super::Manifest;
 
     #[rstest]
-    #[case("{\"vvm_format_version\": 1,
+    #[case(
+        "{\"vvm_format_version\": 1,
         \"id\": \"a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8\",
         \"metas_filename\": \"metas.json\"}",
-        Ok(()))]
-    #[case("{\"vvm_format_version\": 2,
+        Ok(24000)
+    )]
+    #[case(
+        "{\"vvm_format_version\": 2,
         \"id\": \"a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8\",
         \"metas_filename\": \"metas.json\"}",
-        Ok(()))]
+        Ok(24000)
+    )]
     #[case(
         "{\"vvm_format_version\": 3,
         \"id\": \"a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8\",
         \"metas_filename\": \"metas.json\"}",
+        Ok(24000)
+    )]
+    #[case(
+        "{\"vvm_format_version\": 4,
+        \"id\": \"a1a2a3a4-b1b2-c1c2-d1d2-d3d4d5d6d7d8\",
+        \"metas_filename\": \"metas.json\"}",
         Err(
-            "未知の形式です（`vvm_format_version=3`）。新しいバージョンのVOICEVOX COREであれば対応しているかもしれません at line 1 column 24"
+            "未知の形式です（`vvm_format_version=4`）。新しいバージョンのVOICEVOX COREであれば対応しているかもしれません at line 1 column 24"
         )
     )]
     fn vvm_format_version_works(
         #[case] input: &str,
-        #[case] expected: Result<(), &str>,
+        #[case] expected: Result<u32, &str>,
     ) -> anyhow::Result<()> {
         let actual = serde_json::from_str::<Manifest>(input).map_err(|e| e.to_string());
-        let actual = actual.as_ref().map(|_| ()).map_err(Deref::deref);
+        let actual = actual
+            .as_ref()
+            .map(|manifest| manifest.body.sampling_rate.get())
+            .map_err(Deref::deref);
         assert_eq!(expected, actual);
         Ok(())
+    }
+
+    #[rstest]
+    #[case("frame_decode_v1", &["sf_decode"])]
+    #[case("talk", &["predict_duration", "predict_intonation", "decode"])]
+    #[case(
+        "streaming_talk",
+        &[
+            "predict_duration",
+            "predict_intonation",
+            "generate_full_intermediate",
+            "render_audio_segment",
+        ],
+    )]
+    fn frame_decode_v2_excludes_24khz_domains(#[case] domain: &str, #[case] operations: &[&str]) {
+        let file = json!({ "type": "onnx", "filename": "model.onnx" });
+        let mut input = json!({
+            "vvm_format_version": 3,
+            "id": uuid::Uuid::nil().to_string(),
+            "metas_filename": "metas.json",
+            "sampling_rate": 48000
+        });
+        input[domain] = operations.iter().map(|&op| (op, file.clone())).collect();
+
+        let manifest = serde_json::from_value::<Manifest>(input.clone()).unwrap();
+        assert_eq!(manifest.body.sampling_rate.get(), 24000);
+
+        input["frame_decode_v2"] = json!({ "sf_decode_v2": file });
+        let err = serde_json::from_value::<Manifest>(input)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("`frame_decode_v2`") && err.contains(&format!("`{domain}`")));
     }
 }
