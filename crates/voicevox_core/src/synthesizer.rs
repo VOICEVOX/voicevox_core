@@ -1304,7 +1304,8 @@ fn frame_tensions(tension: &[NonNaNFinite<f32>], frame_length: usize) -> Array1<
 
 /// 音高と音量の推論で共用するフレームごとの入力。
 #[derive(Clone)]
-struct SingingTeacherFeature {
+struct SingingTeacherFeature<'a> {
+    frame_phonemes: &'a [FramePhoneme],
     phonemes: Array1<i64>,
     keys: Array1<i64>,
     initial_noise: Option<Array1<f32>>,
@@ -1313,15 +1314,16 @@ struct SingingTeacherFeature {
 impl<A: infer::AsyncExt, R: InferenceRuntime>
     MaybeLegacyInferer<A, R, SingingTeacherV1Domain, SingingTeacherV2Domain>
 {
-    fn singing_teacher_feature(
+    fn singing_teacher_feature<'a>(
         &self,
-        frame_phonemes: &[FramePhoneme],
+        frame_phonemes: &'a [FramePhoneme],
         notes: &[ValidatedNote],
-    ) -> crate::Result<SingingTeacherFeature> {
+    ) -> crate::Result<SingingTeacherFeature<'a>> {
         let (phonemes, keys) = song::validate::frame_phoneme_note_pairs(frame_phonemes, notes)?
             .flat_map(|(p, n)| song::interpret::repeat_phoneme_code_and_key(p, n))
             .unzip_into_array1s();
         Ok(SingingTeacherFeature {
+            frame_phonemes,
             phonemes,
             keys,
             initial_noise: matches!(self, Self::Modern(_))
@@ -1332,10 +1334,11 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
     async fn create_sing_frame_f0(
         &self,
         SingingTeacherFeature {
+            frame_phonemes,
             phonemes,
             keys,
             initial_noise,
-        }: SingingTeacherFeature,
+        }: SingingTeacherFeature<'_>,
     ) -> crate::Result<Vec<PositiveFinite<f32>>> {
         if phonemes.is_empty() {
             return Ok(vec![]);
@@ -1349,7 +1352,11 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                     return Ok(vec![tf32::ZERO; keys.len()]);
                 };
                 let log_f0_difference = inferer
-                    .predict_sing_f0_v2(phonemes, keys, initial_noise.expect("V2 requires noise"))
+                    .predict_sing_f0_v2(
+                        phonemes,
+                        keys.clone(),
+                        initial_noise.expect("V2 requires noise"),
+                    )
                     .await?;
                 if log_f0_difference.len() != base_f0.len() {
                     return Err(ErrorRepr::RunModel {
@@ -1360,7 +1367,17 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                     }
                     .into());
                 }
-                base_f0.zip_mut_with(&log_f0_difference, |hz, &diff| *hz *= diff.exp());
+                // ENGINEと同様、CPUごとのexpの丸め差を抑えるためにf64で計算する。
+                base_f0.zip_mut_with(&log_f0_difference, |hz, &diff| {
+                    *hz = (f64::from(*hz) * f64::from(diff).exp()) as f32;
+                });
+                let f0s = base_f0.as_slice_mut().unwrap();
+                song::pitch_correction::smooth_pitch(f0s);
+                song::pitch_correction::correct_pitch(
+                    f0s,
+                    frame_phonemes,
+                    keys.as_slice().unwrap(),
+                );
                 base_f0
             }
         };
@@ -1378,7 +1395,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
             phonemes,
             keys,
             initial_noise,
-        }: SingingTeacherFeature,
+            ..
+        }: SingingTeacherFeature<'_>,
         f0s: &[PositiveFinite<f32>],
         tension: &[NonNaNFinite<f32>],
     ) -> crate::Result<Vec<NonNaNFinite<f32>>> {

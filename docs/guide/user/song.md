@@ -123,6 +123,12 @@ wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 
 `seeding`を`None`（JSONでは`null`または省略）にした音素には、推論のたびに新しいシード値を使います。複数の音素に同じ`seed`を指定すると、`offset`が異なっていても音高・音量の再推論時に警告が出ます。
 
+## 音高の補正
+
+V2の歌唱モデルで`create_sing_frame_audio_query`または`create_sing_frame_f0`を使うと、推論した音高を滑らかにしてから、ノートごとに楽譜の音高に近づけます。
+
+`FrameAudioQuery.f0`を編集した場合、`create_sing_frame_volume`と`frame_synthesis`は編集した音高をそのまま使います。
+
 ## テンション
 
 `FrameAudioQuery.tension`はフレームごとのテンションです。初期値は全フレーム`0.0`です。音素のフレーム長を編集した場合は、`tension`の長さも合計フレーム数に合わせてください。
