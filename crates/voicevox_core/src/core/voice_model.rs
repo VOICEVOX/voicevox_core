@@ -8,6 +8,7 @@ pub(super) mod versions;
 use std::{
     collections::HashMap,
     fmt::{self, Debug},
+    num::NonZero,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -215,6 +216,10 @@ impl<A: Async> Inner<A> {
 
     fn metas(&self) -> &VoiceModelMeta {
         &self.borrow_header().metas
+    }
+
+    fn sampling_rate(&self) -> NonZero<u32> {
+        self.borrow_header().manifest.sampling_rate
     }
 
     pub(crate) fn header(&self) -> &Arc<VoiceModelHeader> {
@@ -623,6 +628,7 @@ impl InferenceDomainMap<ManifestDomains> {
 pub(crate) mod blocking {
     use std::{
         fmt::{self, Debug},
+        num::NonZero,
         path::Path,
     };
 
@@ -668,6 +674,12 @@ pub(crate) mod blocking {
         pub fn metas(&self) -> &VoiceModelMeta {
             self.0.metas()
         }
+
+        /// モデルが出力する波形のサンプリングレート（Hz）。リサンプリング前の値を返す。
+        #[cfg_attr(doc, doc(alias = "voicevox_voice_model_file_sampling_rate"))]
+        pub fn sampling_rate(&self) -> NonZero<u32> {
+            self.0.sampling_rate()
+        }
     }
 
     impl Debug for VoiceModelFile {
@@ -683,6 +695,7 @@ pub(crate) mod blocking {
 pub(crate) mod nonblocking {
     use std::{
         fmt::{self, Debug},
+        num::NonZero,
         path::Path,
     };
 
@@ -730,6 +743,11 @@ pub(crate) mod nonblocking {
         pub fn metas(&self) -> &VoiceModelMeta {
             self.0.metas()
         }
+
+        /// モデルが出力する波形のサンプリングレート（Hz）。リサンプリング前の値を返す。
+        pub fn sampling_rate(&self) -> NonZero<u32> {
+            self.0.sampling_rate()
+        }
     }
 
     impl Debug for VoiceModelFile {
@@ -744,27 +762,28 @@ pub(crate) mod nonblocking {
 
 #[cfg(test)]
 mod tests {
+    use async_zip::{Compression, ZipEntryBuilder, base::write::ZipFileWriter};
     use rstest::rstest;
     use serde_json::json;
 
-    use crate::{CharacterMeta, StyleType};
+    use crate::{CharacterMeta, StyleType, blocking, nonblocking};
 
     use super::{
         super::infer::domains::{InferenceDomainMap, inference_domain_map},
-        VoiceModelHeader,
         manifest::ManifestDomains,
     };
 
     #[rstest]
     #[case("frame_decode_v1", "sf_decode", 24000)]
     #[case("frame_decode_v2", "sf_decode_v2", 48000)]
-    fn extended_metas_use_manifest_sampling_rate(
+    #[tokio::test]
+    async fn model_and_extended_metas_use_manifest_sampling_rate(
         #[case] domain: &str,
         #[case] operation: &str,
         #[case] expected: u32,
-    ) {
+    ) -> anyhow::Result<()> {
         let file = json!({ "type": "onnx", "filename": "model.onnx" });
-        let manifest = serde_json::from_value(json!({
+        let manifest = serde_json::to_vec(&json!({
             "vvm_format_version": 3,
             "id": uuid::Uuid::nil().to_string(),
             "metas_filename": "metas.json",
@@ -774,23 +793,38 @@ mod tests {
                 "predict_sing_volume_v2": file
             },
             (domain): { (operation): file }
-        }))
-        .unwrap();
+        }))?;
         let metas = serde_json::to_vec(&[character(&[
             StyleType::SingingTeacher,
             StyleType::FrameDecode,
             StyleType::Sing,
-        ])])
-        .unwrap();
-        let header = VoiceModelHeader::new(manifest, &metas, "test.vvm".as_ref()).unwrap();
+        ])])?;
+        let mut zip = ZipFileWriter::new(Vec::new());
+        for (name, contents) in [
+            ("manifest.json", manifest),
+            ("metas.json", metas),
+            ("model.onnx", Vec::new()),
+        ] {
+            let entry = ZipEntryBuilder::new(name.into(), Compression::Stored);
+            zip.write_entry_whole(entry, &contents).await?;
+        }
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("test.vvm");
+        fs_err::write(&path, zip.close().await?)?;
 
-        let rates: [_; _] = header.extended_metas()[0]
+        let model = blocking::VoiceModelFile::open(&path)?;
+        let async_model = nonblocking::VoiceModelFile::open(&path).await?;
+        assert_eq!(expected, model.sampling_rate().get());
+        assert_eq!(expected, async_model.sampling_rate().get());
+
+        let rates: [_; _] = model.inner().header().extended_metas()[0]
             .styles()
             .map(|style| style.sampling_rate.get())
             .collect::<Vec<_>>()
             .try_into()
             .unwrap();
         assert_eq!([expected; 3], rates);
+        Ok(())
     }
 
     #[rstest]

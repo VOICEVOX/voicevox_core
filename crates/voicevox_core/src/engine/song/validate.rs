@@ -1,6 +1,7 @@
 use std::num::NonZero;
 
 use arrayvec::ArrayVec;
+use itertools::Itertools as _;
 use tracing::warn;
 use typeshare::U53;
 
@@ -19,6 +20,7 @@ use super::{
 
 use self::note_seq::ValidatedNoteSeq;
 
+// FIXME: Errorsの前者は`ErrorKind::InvalidQuery`であるはず
 /// 与えられた[楽譜]と[歌唱音声合成用のクエリ]の組み合わせが、基本周波数と音量の生成に利用できるかどうかを確認する。
 ///
 /// # Errors
@@ -123,6 +125,7 @@ impl Note {
 
 impl FrameAudioQuery {
     pub(crate) fn total_frame_length(&self) -> usize {
+        // FIXME: 合計するときも`saturating_add`すべきでは？
         self.phonemes
             .iter()
             .map(|&FramePhoneme { frame_length, .. }| {
@@ -131,9 +134,40 @@ impl FrameAudioQuery {
             .sum()
     }
 
-    /// 現在は何もしない。
+    /// 次の状態に対して[`WARN`]レベルのログを出す。
+    ///
+    /// - [`tension`]の長さが[`FramePhoneme::frame_length`]の合計と異なる。
+    ///
+    /// 次の破壊的変更リリースからエラーになる予定。
+    ///
+    /// [`WARN`]: tracing::Level::WARN
+    /// [`tension`]: Self::tension
     #[cfg_attr(doc, doc(alias = "voicevox_frame_audio_query_validate"))]
-    pub fn validate(&self) {}
+    pub fn validate(&self) {
+        let expected = self.total_frame_length();
+        let actual = self.tension.len();
+        if actual != expected {
+            warn!(
+                "length of `tension` should equal the total frame length: \
+                 expected {expected}, got {actual}. This will be an error in the next breaking release"
+            );
+        }
+    }
+
+    pub(crate) fn warn_for_duplicate_seeds(&self) {
+        let duplicates = self
+            .phonemes
+            .iter()
+            .filter_map(|p| Some(p.seeding?.seed))
+            .duplicates()
+            .sorted_unstable()
+            .collect::<Vec<_>>();
+        if !duplicates.is_empty() {
+            warn!(
+                "同じ楽譜内で指定されたシード値が重複しています。シード値は {duplicates:?} です。"
+            );
+        }
+    }
 
     pub(crate) fn warn_for_f0_len(&self) {
         let expected = self.total_frame_length();
@@ -411,6 +445,7 @@ mod tests {
         fn frame_audio_query<const N: usize>(phonemes: [FramePhoneme; N]) -> FrameAudioQuery {
             FrameAudioQuery {
                 f0: [].into(),
+                tension: vec![typed_floats::tf32::ZERO.into(); N],
                 volume: [].into(),
                 phonemes: phonemes.into(),
                 volume_scale: positive_finite_f32!(1.),
@@ -424,6 +459,7 @@ mod tests {
                 phoneme: phoneme.parse().unwrap(),
                 frame_length: 1u8.into(),
                 note_id: None,
+                seeding: None,
             }
         }
     }

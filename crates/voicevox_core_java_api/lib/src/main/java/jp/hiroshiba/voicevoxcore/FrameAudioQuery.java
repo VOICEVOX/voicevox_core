@@ -2,6 +2,7 @@ package jp.hiroshiba.voicevoxcore;
 
 import com.google.gson.annotations.Expose;
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import java.util.ArrayList;
 import java.util.List;
 import jp.hiroshiba.voicevoxcore.exceptions.InvalidQueryException;
@@ -30,6 +31,16 @@ public final class FrameAudioQuery {
 
   /** フレームごとの基本周波数。 */
   @Expose @Nonnull public float[] f0;
+
+  /**
+   * フレームごとのテンション。
+   *
+   * <p>古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には{@link StyleMeta}からわかるようになる予定。仕様は<a
+   * href="https://github.com/VOICEVOX/voicevox_project/issues/102">VOICEVOX/voicevox_project#102</a>にて策定中。
+   *
+   * <p>省略した場合や{@code null}を指定した場合は、全フレームを{@code 0.0}として扱う。
+   */
+  @Expose @Nullable public float[] tension;
 
   /** フレームごとの音量。 */
   @Expose @Nonnull public float[] volume;
@@ -62,7 +73,19 @@ public final class FrameAudioQuery {
       float volumeScale,
       int outputSamplingRate,
       boolean outputStereo) {
+    this(f0, null, volume, phonemes, volumeScale, outputSamplingRate, outputStereo);
+  }
+
+  public FrameAudioQuery(
+      @Nonnull float[] f0,
+      @Nullable float[] tension,
+      @Nonnull float[] volume,
+      @Nonnull List<FramePhoneme> phonemes,
+      float volumeScale,
+      int outputSamplingRate,
+      boolean outputStereo) {
     this.f0 = f0;
+    this.tension = tension;
     this.volume = volume;
     this.phonemes = phonemes;
     this.volumeScale = volumeScale;
@@ -75,11 +98,18 @@ public final class FrameAudioQuery {
    *
    * <p>不正であるとは、{@code @throws}で示す条件を満たすことである。
    *
+   * <p>次の状態に対して{@code WARN}レベルのログを出す。次の破壊的変更リリースからエラーになる予定。
+   *
+   * <ul>
+   *   <li>{@link #tension}が非{@code null}で、その長さが{@link FramePhoneme#frameLength}の合計と異なる。
+   * </ul>
+   *
    * @throws InvalidQueryException 次のうちどれかを満たす場合
    *     <ul>
    *       <li>JSONへのシリアライズが不可。
    *           <ul>
    *             <li>{@link #f0}の要素がNaNもしくは±infinity。
+   *             <li>{@link #tension}の要素がNaNもしくは±infinity。
    *             <li>{@link #volume}の要素がNaNもしくは±infinity。
    *             <li>{@link #volumeScale}がNaNもしくは±infinity。
    *           </ul>

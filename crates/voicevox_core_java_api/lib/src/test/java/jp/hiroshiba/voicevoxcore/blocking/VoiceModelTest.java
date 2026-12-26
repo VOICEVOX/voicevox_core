@@ -25,6 +25,14 @@ class VoiceModelTest extends TestUtils {
     assertEquals(expected, actual);
   }
 
+  @Test
+  void samplingRateShouldBeAvailableAfterClose() {
+    VoiceModelFile model = openModel();
+    assertEquals(24000, model.samplingRate);
+    model.close();
+    assertEquals(24000, model.samplingRate);
+  }
+
   private static class Manifest {
     @SerializedName("id")
     @Expose

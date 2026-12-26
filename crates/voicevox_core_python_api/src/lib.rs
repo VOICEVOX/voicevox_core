@@ -1,6 +1,7 @@
 use std::{
     marker::PhantomData,
     mem,
+    num::NonZero,
     ops::{Deref, DerefMut},
     sync::Arc,
 };
@@ -13,19 +14,20 @@ use easy_ext::ext;
 use log::{debug, warn};
 use macros::pyproject_project_version;
 use pyo3::{
-    Bound, Py, PyAny, PyResult, PyTypeInfo, Python, create_exception,
+    Bound, IntoPyObject as _, Py, PyAny, PyResult, PyTypeInfo, Python, create_exception,
     exceptions::{PyException, PyKeyError, PyTypeError, PyValueError},
     pyclass, pyfunction, pymethods, pymodule,
     types::{
-        PyAnyMethods as _, PyList, PyModule, PyModuleMethods as _, PySlice, PySliceMethods as _,
-        PyString,
+        PyAnyMethods as _, PyInt, PyList, PyModule, PyModuleMethods as _, PySlice,
+        PySliceMethods as _, PyString,
     },
     wrap_pyfunction,
 };
+use ref_cast::RefCast as _;
 use voicevox_core::{
     __internal::interop::{ApiNameInErrorMessages, ApiNamesInErrorMessages, raii::MaybeClosed},
     AccentPhrase, AudioQuery, FRAME_RATE, FrameAudioQuery, FramePhoneme, Mora, Note, Score,
-    UserDictWord,
+    UserDictWord, VoiceModelId, VoiceModelMeta,
 };
 
 #[pymodule]
@@ -273,15 +275,35 @@ impl<T> RwLock for async_lock::RwLock<T> {
 struct VoiceModelFilePyFields {
     id: Py<PyAny>,     // `NewType("VoiceModelId", UUID)`
     metas: Py<PyList>, // `list[CharacterMeta]`
+    sampling_rate: Py<PyInt>,
 }
 
 impl VoiceModelFilePyFields {
+    fn new(
+        py: Python<'_>,
+        id: VoiceModelId,
+        metas: &VoiceModelMeta,
+        sampling_rate: NonZero<u32>,
+    ) -> PyResult<Self> {
+        Ok(Self {
+            id: id.0.into_pyobject(py)?.into(),
+            metas: ToDataclass::ref_cast(metas).into_pyobject(py)?.into(),
+            sampling_rate: sampling_rate.into_pyobject(py)?.into(),
+        })
+    }
+
     fn format<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyString>> {
-        let Self { id, metas } = self;
+        let Self {
+            id,
+            metas,
+            sampling_rate,
+        } = self;
         let ret = PyString::new(py, "id=");
         let ret = ret.add(id.bind(py).repr()?)?;
         let ret = ret.add(" metas=")?;
         let ret = ret.add(metas.bind(py).repr()?)?;
+        let ret = ret.add(" sampling_rate=")?;
+        let ret = ret.add(sampling_rate.bind(py).repr()?)?;
         ret.cast_into::<PyString>().map_err(Into::into)
     }
 }
@@ -505,11 +527,13 @@ mod blocking {
 
     use camino::Utf8PathBuf;
     use pyo3::{
-        Bound, IntoPyObject as _, Py, PyAny, PyRef, PyResult, PyTypeInfo as _, Python,
+        Bound, Py, PyAny, PyRef, PyResult, PyTypeInfo as _, Python,
         exceptions::PyTypeError,
         pyclass, pymethods,
         sync::PyOnceLock,
-        types::{IntoPyDict as _, PyAnyMethods as _, PyDict, PyList, PyString, PyTuple, PyType},
+        types::{
+            IntoPyDict as _, PyAnyMethods as _, PyDict, PyInt, PyList, PyString, PyTuple, PyType,
+        },
     };
     use ref_cast::RefCast as _;
     use uuid::Uuid;
@@ -549,17 +573,12 @@ mod blocking {
         #[staticmethod]
         fn open(py: Python<'_>, path: PathBuf) -> PyResult<Self> {
             let model = voicevox_core::blocking::VoiceModelFile::open(path).into_py_result(py)?;
-
-            let id = model.id().0.into_pyobject(py)?.into();
-            let metas = ToDataclass::ref_cast(model.metas())
-                .into_pyobject(py)?
-                .into();
-
-            let model = Closable::new(model);
+            let fields =
+                VoiceModelFilePyFields::new(py, model.id(), model.metas(), model.sampling_rate())?;
 
             Ok(Self {
-                model,
-                fields: VoiceModelFilePyFields { id, metas },
+                model: Closable::new(model),
+                fields,
             })
         }
 
@@ -592,6 +611,11 @@ mod blocking {
         #[getter]
         fn metas(&self, py: Python<'_>) -> Py<PyList> {
             self.fields.metas.clone_ref(py)
+        }
+
+        #[getter]
+        fn sampling_rate(&self, py: Python<'_>) -> Py<PyInt> {
+            self.fields.sampling_rate.clone_ref(py)
         }
 
         fn __enter__(slf: PyRef<'_, Self>) -> PyResult<PyRef<'_, Self>> {
@@ -1375,11 +1399,13 @@ mod asyncio {
     use camino::Utf8PathBuf;
     use futures_lite::{Stream, StreamExt as _};
     use pyo3::{
-        Bound, IntoPyObject as _, Py, PyAny, PyErr, PyRef, PyResult, PyTypeInfo as _, Python,
+        Bound, Py, PyAny, PyRef, PyResult, PyTypeInfo as _, Python,
         exceptions::{PyStopAsyncIteration, PyTypeError},
         pyclass, pymethods,
         sync::PyOnceLock,
-        types::{IntoPyDict as _, PyAnyMethods as _, PyDict, PyList, PyString, PyTuple, PyType},
+        types::{
+            IntoPyDict as _, PyAnyMethods as _, PyDict, PyInt, PyList, PyString, PyTuple, PyType,
+        },
     };
     use ref_cast::RefCast as _;
     use uuid::Uuid;
@@ -1421,20 +1447,19 @@ mod asyncio {
         #[staticmethod]
         async fn open(path: PathBuf) -> PyResult<Self> {
             let model = voicevox_core::nonblocking::VoiceModelFile::open(path).await;
-            let (model, id, metas) = Python::attach(|py| {
-                let model = Python::attach(|py| model.into_py_result(py))?;
-                let id = model.id().0.into_pyobject(py)?.into();
-                let metas = ToDataclass::ref_cast(model.metas())
-                    .into_pyobject(py)?
-                    .into();
-                Ok::<_, PyErr>((model, id, metas))
-            })?;
+            Python::attach(|py| {
+                let model = model.into_py_result(py)?;
+                let fields = VoiceModelFilePyFields::new(
+                    py,
+                    model.id(),
+                    model.metas(),
+                    model.sampling_rate(),
+                )?;
 
-            let model = Closable::new(model);
-
-            Ok(Self {
-                model,
-                fields: VoiceModelFilePyFields { id, metas },
+                Ok(Self {
+                    model: Closable::new(model),
+                    fields,
+                })
             })
         }
 
@@ -1469,6 +1494,11 @@ mod asyncio {
         #[getter]
         fn metas(&self, py: Python<'_>) -> Py<PyList> {
             self.fields.metas.clone_ref(py)
+        }
+
+        #[getter]
+        fn sampling_rate(&self, py: Python<'_>) -> Py<PyInt> {
+            self.fields.sampling_rate.clone_ref(py)
         }
 
         fn __aenter__(slf: PyRef<'_, Self>) -> PyResult<Bound<'_, PyAny>> {

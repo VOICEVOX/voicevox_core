@@ -64,6 +64,8 @@ SINGER = 3000  # 四国めたん（あまあま）
 wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 ```
 
+`frame_audio_query.output_sampling_rate`の初期値は、クエリの生成に使ったモデルのサンプリングレートです。別のモデルで歌声を合成する場合不要なアップサンプリングまたはダウンサンプリングを防ぐために、`SINGER`を含む`VoiceModelFile`の`sampling_rate`（Hz）を`frame_audio_query.output_sampling_rate`に設定してください。
+
 ## 子音の侵食
 
 `Score.notes`から`FrameAudioQuery.phonemes`を生成する際、`Note.lyric`は子音と母音に分割されます。このときの母音の開始位置は、ノートの開始位置と同じになるように調整されます。子音は母音より前に位置するため、子音は一つ前のノートを侵食します。
@@ -105,6 +107,20 @@ wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 ## ノートID
 
 `FrameAudioQuery`を生成するとき、[`Note.id`]の文字列が[`FramePhoneme.note_id`]にコピーされます。歌唱音声には影響しません。
+
+## 音素ごとの乱数シード
+
+[`FrameAudioQuery`]が生成されるとき、重複しないランダムな[シード値]（`seed`）が音素ごとの[`FramePhoneme.seeding`]に設定されます。乱数列のオフセット（`offset`）には`0`が設定されます。
+
+同じ楽譜とクエリで音高と音量を再生成すると、各音素の`seeding`から同じ乱数列を再現できます。厳密には`frame_synthesis`は`seeding`を使わないため、同じクエリから音声合成しても波形が変わることがあります。
+
+`seed`と`offset`は符号付き32ビット整数です。`offset`は、シード値から生成される乱数列を先頭から何フレーム分ずらして使うかを表します。負の値も指定できます。
+
+```json
+{ "phoneme": "a", "frame_length": 45, "seeding": { "seed": 42, "offset": -1 } }
+```
+
+同じ楽譜内で`seed`が重複すると、`offset`にかかわらず音高・音量の再生成時に警告ログが出ます。
 
 ## 音域調整
 
@@ -183,6 +199,9 @@ flowchart TD;
 [`Note.id`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.Note.id
 [`FrameAudioQuery`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.FrameAudioQuery
 [`FramePhoneme.note_id`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.FramePhoneme.note_id
+[`FramePhoneme.seeding`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.FramePhoneme.seeding
+[`Seeding`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.Seeding
+[シード値]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.Seeding.seed
 [種類]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.StyleType
 [VOICEVOXエディタの音域調整機能]: https://voicevox.hiroshiba.jp/how_to_use/#音域調整
 [`Synthesizer.create_sing_frame_audio_query`]: https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/blocking/index.html#voicevox_core.blocking.Synthesizer.create_sing_frame_audio_query

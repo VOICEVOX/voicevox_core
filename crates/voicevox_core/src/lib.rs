@@ -425,6 +425,7 @@ pub mod __doc {
     ///         - [`Phoneme`]
     ///             - [`Sil`]
     ///         - `NoteId`
+    ///         - [`Seeding`]
     ///     - [`SamplingRate`]
     ///
     /// [C API]が取り扱うJSONもSerdeの実装に従っている。
@@ -452,6 +453,7 @@ pub mod __doc {
     /// [`OptionalLyric`]: crate::OptionalLyric
     /// [`FrameAudioQuery`]: crate::FrameAudioQuery
     /// [`FramePhoneme`]: crate::FramePhoneme
+    /// [`Seeding`]: crate::Seeding
     /// [`Phoneme`]: crate::Phoneme
     /// [`Sil`]: crate::Sil
     /// [`SamplingRate`]: crate::SamplingRate
@@ -504,7 +506,9 @@ pub use self::{
     engine::{
         Consonant, NonConsonant, Phoneme, SamplingRate, Sil,
         song::{
-            queries::{FrameAudioQuery, FramePhoneme, Key, Note, NoteId, OptionalLyric, Score},
+            queries::{
+                FrameAudioQuery, FramePhoneme, Key, Note, NoteId, OptionalLyric, Score, Seeding,
+            },
             validate::ensure_compatible,
         },
         talk::{

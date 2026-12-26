@@ -232,6 +232,7 @@ def wav_from_s16le(pcm: bytes, sampling_rate: int, is_stereo: bool) -> bytes:
     """
     ...
 
+# FIXME: 最初の二つの条件で送出するのは`InvalidQueryError`であるはず
 def ensure_compatible(score: Score, frame_audio_query: FrameAudioQuery) -> None:
     """
     与えられた |ensure-compatible-score|_ と |ensure-compatible-frame-audio-query|_ の組み合わせが、基本周波数と音量の生成に利用できるかどうかを確認する。
@@ -240,9 +241,13 @@ def ensure_compatible(score: Score, frame_audio_query: FrameAudioQuery) -> None:
     |ensure-compatible-incompatible-queries-error|_ を送出する。
 
     - ``score`` が |ensure-compatible-score-validate|_ 。
-    - ``frame_audio_query`` が |ensure-compatible-score-validate|_ 。
+    - ``frame_audio_query`` が |ensure-compatible-frame-audio-query-validate|_ 。
     - ``score`` が表す音素ID列と、 ``frame_audio_query.phonemes``
       が表す音素ID列が等しくない。ただし異なる音素の表現が同一のIDを表すことがある。
+
+    次の状態に対しては ``logging.WARNING`` レベルのログを出す。将来的にはエラーになる予定。
+
+    - ``frame_audio_query`` に対する :meth:`FrameAudioQuery.validate` が警告を出す。
 
     .. |ensure-compatible-score| replace:: 楽譜
     .. _ensure-compatible-score: #voicevox_core.Score

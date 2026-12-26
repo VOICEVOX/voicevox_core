@@ -44,9 +44,17 @@ public final class VoiceModelFile implements Closeable {
    */
   @Nonnull public final CharacterMeta[] metas;
 
+  /**
+   * モデルが出力する波形のサンプリングレート（Hz）。リサンプリング前の値。
+   *
+   * <p>{@link #close}の後でも利用可能。
+   */
+  public final int samplingRate;
+
   public VoiceModelFile(String modelPath) {
     rsOpen(modelPath);
     id = rsGetId();
+    samplingRate = rsGetSamplingRate();
     String metasJson = rsGetMetasJson();
     GsonBuilder gsonBuilder = new GsonBuilder();
     gsonBuilder.registerTypeAdapter(StyleType.class, new StyleType.Deserializer());
@@ -81,6 +89,8 @@ public final class VoiceModelFile implements Closeable {
 
   @Nonnull
   private native String rsGetMetasJson();
+
+  private native int rsGetSamplingRate();
 
   private native void rsClose();
 

@@ -103,6 +103,28 @@ pub(crate) fn repeat_phoneme_code_and_key(
 
 pub(crate) const REST: i64 = -1;
 
+/// V2の音高モデルが出力する対数差分の基準となる周波数（Hz）。
+/// 休符は前後の音符から線形補間し、両端では最寄りの音符の周波数を使う。
+/// 休符しかない場合は`None`を返す。
+pub(crate) fn sing_base_f0(keys: &Array1<i64>) -> Option<Array1<f32>> {
+    let mut voiced = keys
+        .iter()
+        .enumerate()
+        .filter(|&(_, &key)| key != REST)
+        .map(|(i, &key)| (i, 440. * ((key as f64 - 69.) / 12.).exp2()));
+    let (mut prev, mut prev_hz) = voiced.next()?;
+    let mut f0s = Vec::with_capacity(keys.len());
+    f0s.resize(prev + 1, prev_hz as f32);
+    for (i, hz) in voiced {
+        let slope = (hz - prev_hz) / (i - prev) as f64;
+        f0s.extend((prev + 1..i).map(|j| (prev_hz + slope * (j - prev) as f64) as f32));
+        f0s.push(hz as f32);
+        (prev, prev_hz) = (i, hz);
+    }
+    f0s.resize(keys.len(), prev_hz as f32);
+    Some(f0s.into())
+}
+
 impl PauOrKeyAndLyric {
     fn key(&self) -> i64 {
         match *self {
@@ -253,6 +275,17 @@ mod tests {
     use rstest::rstest;
 
     use crate::collections::NonEmptySlice;
+
+    #[test]
+    fn sing_base_f0_interpolates_rests_in_hz() {
+        use ndarray::array;
+
+        assert_eq!(
+            super::sing_base_f0(&array![-1, 69, -1, -1, 81, 81, -1]).unwrap(),
+            array![440., 440., 1760. / 3., 2200. / 3., 880., 880., 880.]
+        );
+        assert!(super::sing_base_f0(&array![-1, -1]).is_none());
+    }
 
     #[rstest]
     #[case(&[0, 0, 0], &[0, 0, 0], &[0, 0, 0])]
