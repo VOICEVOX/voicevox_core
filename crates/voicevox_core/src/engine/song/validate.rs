@@ -20,21 +20,28 @@ use super::{
 
 use self::note_seq::ValidatedNoteSeq;
 
+// FIXME: Errorsの前者は`ErrorKind::InvalidQuery`であるはず
 /// 与えられた[楽譜]と[歌唱音声合成用のクエリ]の組み合わせが、基本周波数と音量の生成に利用できるかどうかを確認する。
 ///
 /// # Errors
 ///
-/// - `score`の[`validate`](Score::validate)が失敗する場合、[`ErrorKind::InvalidQuery`]。
-/// - `score`が表す音素ID列と、`frame_audio_query.phonemes`が表す音素ID列が等しくない場合、[`ErrorKind::IncompatibleQueries`]。ただし異なる音素の表現が同一のIDを表すことがある。
+/// 次のうちどれかを満たすなら[`ErrorKind::IncompatibleQueries`]を表わすエラーを返す。
+///
+/// - `score`が[不正]。
+/// - `score`が表す音素ID列と、`frame_audio_query.phonemes`が表す音素ID列が等しくない。ただし異なる音素の表現が同一のIDを表すことがある。
 ///
 /// # Warnings
 ///
-/// [`FrameAudioQuery::validate`]と同じ条件で警告を出す。
+/// 次の状態に対しては[`WARN`]レベルのログを出す。将来的にはエラーになる予定。
+///
+/// - `frame_audio_query`が[警告を出す]状態。
 ///
 /// [楽譜]: Score
 /// [歌唱音声合成用のクエリ]: FrameAudioQuery
-/// [`ErrorKind::InvalidQuery`]: crate::ErrorKind::InvalidQuery
 /// [`ErrorKind::IncompatibleQueries`]: crate::ErrorKind::IncompatibleQueries
+/// [不正]: Score::validate
+/// [`WARN`]: tracing::Level::WARN
+/// [警告を出す]: FrameAudioQuery::validate
 #[cfg_attr(doc, doc(alias = "voicevox_ensure_compatible"))]
 pub fn ensure_compatible(score: &Score, frame_audio_query: &FrameAudioQuery) -> crate::Result<()> {
     let ValidatedScore { notes } = score.try_into()?;
@@ -118,20 +125,23 @@ impl Note {
 
 impl FrameAudioQuery {
     pub(crate) fn total_frame_length(&self) -> usize {
+        // FIXME: 合計するときも`saturating_add`すべきでは？
         self.phonemes
             .iter()
             .map(|&FramePhoneme { frame_length, .. }| {
                 typeshare::usize_from_u53_saturated(frame_length)
             })
-            .fold(0, usize::saturating_add)
+            .sum()
     }
 
-    /// フレームごとの音声合成用のクエリを検証する。
+    /// 次の状態に対して[`WARN`]レベルのログを出す。
     ///
-    /// # Warnings
+    /// - [`tension`]の長さが[`FramePhoneme::frame_length`]の合計と異なる。
     ///
-    /// [`tension`](Self::tension)の長さが[`FramePhoneme::frame_length`]の合計と異なる場合、
-    /// [`WARN`](tracing::Level::WARN)レベルのログを出す。次の破壊的変更リリースからエラーになる予定。
+    /// 次の破壊的変更リリースからエラーになる予定。
+    ///
+    /// [`WARN`]: tracing::Level::WARN
+    /// [`tension`]: Self::tension
     #[cfg_attr(doc, doc(alias = "voicevox_frame_audio_query_validate"))]
     pub fn validate(&self) {
         let expected = self.total_frame_length();

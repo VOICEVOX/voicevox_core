@@ -978,7 +978,10 @@ class FrameAudioQuery:
 
         送出するエラーは |frame-audio-query-validate-invalid-query-error|_ 。
 
-        :attr:`tension` の長さが音素の合計フレーム数と異なる場合は警告を出す。
+        次の状態に対して ``logging.WARNING`` レベルのログを出す。
+
+        - :attr:`tension` の長さが :attr:`FramePhoneme.frame_length` の合計と異なる。
+
         次の破壊的変更リリースからエラーになる予定。
 
         .. |frame-audio-query-rust-ty| replace:: Rust APIの ``FrameAudioQuery`` 型

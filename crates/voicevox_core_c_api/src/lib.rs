@@ -972,9 +972,13 @@ pub unsafe extern "C" fn voicevox_note_validate(note_json: *const c_char) -> Voi
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 与えられたJSONが`FrameAudioQuery`型として不正であるときエラーを返す。
 ///
-/// JSONとして不正な場合、もしくは[Rust APIの`FrameAudioQuery`型]としてデシリアライズできない場合にエラーになる。
+/// 不正であるとは、以下の条件を満たすことである。
 ///
-/// `tension`が指定されていて、その長さが音素の合計フレーム数と異なる場合は警告を出す。次の破壊的変更リリースからエラーになる予定。
+/// - [Rust APIの`FrameAudioQuery`型]としてデシリアライズ不可、もしくはJSONとして不正。
+///
+/// 次の状態に対して`WARN`レベルのログを出す。次の破壊的変更リリースからエラーになる予定。
+///
+/// - `tension`が指定されていて、その長さが`phonemes`の各要素の`frame_length`の合計と異なる。
 ///
 /// [Rust APIの`FrameAudioQuery`型]: ../rust_api/voicevox_core/struct.FrameAudioQuery.html
 ///
@@ -1025,6 +1029,7 @@ pub unsafe extern "C" fn voicevox_frame_phoneme_validate(
     into_result_code_with_error(FramePhoneme::validate_json(frame_phoneme_json).map(|_| ()))
 }
 
+// FIXME: 不正な楽譜に対するエラー（`VOICEVOX_RESULT_INVALID_SCORE_ERROR`）の説明をRust APIの`ensure_compatible`と揃える
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 与えられた楽譜と歌唱合成用のクエリの組み合わせが、基本周波数と音量の生成に利用できるかどうかを確認する。
 ///
@@ -1033,6 +1038,10 @@ pub unsafe extern "C" fn voicevox_frame_phoneme_validate(
 /// - `score_json`が ::voicevox_score_validate でエラーになる。
 /// - `frame_audio_query_json`が ::voicevox_frame_audio_query_validate でエラーになる。
 /// - `notes`が表す音素ID列と、`phonemes`が表す音素ID列が等しくない。ただし異なる音素の表現が同一のIDを表すことがある。
+///
+/// 次の状態に対しては`WARN`レベルのログを出す。将来的にはエラーになる予定。
+///
+/// - `frame_audio_query_json`が ::voicevox_frame_audio_query_validate で警告を出す状態。
 ///
 /// @param [in] score_json `Score`型のJSON
 /// @param [in] frame_audio_query_json `FrameAudioQuery`型のJSON

@@ -11,8 +11,15 @@ public final class Queries {
 
   private Queries() {}
 
+  // FIXME: 不正な楽譜に対する例外（`InvalidQueryException`）の説明をRust APIの`ensure_compatible`と揃える
   /**
    * 与えられた楽譜と歌唱音声合成用のクエリの組み合わせが、基本周波数と音量の生成に利用できるかどうかを確認する。
+   *
+   * <p>次の状態に対しては{@code WARN}レベルのログを出す。将来的にはエラーになる予定。
+   *
+   * <ul>
+   *   <li>{@code frameAudioQuery}に対する{@link FrameAudioQuery#validate}が警告を出す。
+   * </ul>
    *
    * @param score 楽譜
    * @param frameAudioQuery 歌唱音声合成用のクエリ

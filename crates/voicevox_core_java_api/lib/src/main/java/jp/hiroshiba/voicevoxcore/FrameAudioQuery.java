@@ -91,7 +91,11 @@ public final class FrameAudioQuery {
    *
    * <p>不正であるとは、{@code @throws}で示す条件を満たすことである。
    *
-   * <p>{@link #tension}が非{@code null}で、長さが音素の合計フレーム数と異なる場合は警告を出す。次の破壊的変更リリースからエラーになる予定。
+   * <p>次の状態に対して{@code WARN}レベルのログを出す。次の破壊的変更リリースからエラーになる予定。
+   *
+   * <ul>
+   *   <li>{@link #tension}が非{@code null}で、その長さが{@link FramePhoneme#frameLength}の合計と異なる。
+   * </ul>
    *
    * @throws InvalidQueryException 次のうちどれかを満たす場合
    *     <ul>

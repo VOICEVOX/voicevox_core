@@ -1202,9 +1202,15 @@ VoicevoxResultCode voicevox_note_validate(const char *note_json);
 /**
  * 与えられたJSONが`FrameAudioQuery`型として不正であるときエラーを返す。
  *
- * JSONとして不正な場合、もしくは[Rust APIの`FrameAudioQuery`型]としてデシリアライズできない場合にエラーになる。
+ * 不正であるとは、以下の条件を満たすことである。
  *
- * `tension`が指定されていて、その長さが音素の合計フレーム数と異なる場合は警告を出す。次の破壊的変更リリースからエラーになる予定。
+ * - [Rust APIの`FrameAudioQuery`型]としてデシリアライズ不可、もしくはJSONとして不正。
+ *
+ * 次の状態に対して`WARN`レベルのログを出す。
+ *
+ * - `tension`が指定されていて、その長さが`phonemes`の各要素の`frame_length`の合計と異なる。
+ *
+ * 次の破壊的変更リリースからエラーになる予定。
  *
  * [Rust APIの`FrameAudioQuery`型]: ../rust_api/voicevox_core/struct.FrameAudioQuery.html
  *
@@ -1255,6 +1261,10 @@ VoicevoxResultCode voicevox_frame_phoneme_validate(const char *frame_phoneme_jso
  * - `score_json`が ::voicevox_score_validate でエラーになる。
  * - `frame_audio_query_json`が ::voicevox_frame_audio_query_validate でエラーになる。
  * - `notes`が表す音素ID列と、`phonemes`が表す音素ID列が等しくない。ただし異なる音素の表現が同一のIDを表すことがある。
+ *
+ * 次の状態に対しては`WARN`レベルのログを出す。将来的にはエラーになる予定。
+ *
+ * - `frame_audio_query_json`が ::voicevox_frame_audio_query_validate で警告を出す状態。
  *
  * @param [in] score_json `Score`型のJSON
  * @param [in] frame_audio_query_json `FrameAudioQuery`型のJSON
