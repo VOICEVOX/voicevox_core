@@ -1206,11 +1206,9 @@ VoicevoxResultCode voicevox_note_validate(const char *note_json);
  *
  * - [Rust APIの`FrameAudioQuery`型]としてデシリアライズ不可、もしくはJSONとして不正。
  *
- * 次の状態に対して`WARN`レベルのログを出す。
+ * 次の状態に対して`WARN`レベルのログを出す。次の破壊的変更リリースからエラーになる予定。
  *
  * - `tension`が指定されていて、その長さが`phonemes`の各要素の`frame_length`の合計と異なる。
- *
- * 次の破壊的変更リリースからエラーになる予定。
  *
  * [Rust APIの`FrameAudioQuery`型]: ../rust_api/voicevox_core/struct.FrameAudioQuery.html
  *
