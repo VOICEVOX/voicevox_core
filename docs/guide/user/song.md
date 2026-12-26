@@ -64,8 +64,7 @@ SINGER = 3000  # 四国めたん（あまあま）
 wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 ```
 
-`frame_audio_query.output_sampling_rate`の初期値は、クエリの生成に使ったモデルのサンプリングレートです。
-別のモデルで歌声を合成する場合、リサンプリングせずに出力するには、`SINGER`を含む`VoiceModelFile`の`sampling_rate`（Hz）を`frame_audio_query.output_sampling_rate`に設定してください。
+`frame_audio_query.output_sampling_rate`の初期値は、クエリの生成に使ったモデルのサンプリングレートです。別のモデルで歌声を合成する場合不要なアップサンプリングまたはダウンサンプリングを防ぐために、`SINGER`を含む`VoiceModelFile`の`sampling_rate`（Hz）を`frame_audio_query.output_sampling_rate`に設定してください。
 
 ## 子音の侵食
 
@@ -111,46 +110,17 @@ wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
 
 ## 音素ごとの乱数シード
 
-音高・音量の生成に使う乱数のシード設定（[`Seeding`]）は、音素ごとに[`FramePhoneme.seeding`]で指定します。
+[`FrameAudioQuery`]が生成されるとき、重複しないランダムな[シード値]（`seed`）が音素ごとの[`FramePhoneme.seeding`]に設定されます。乱数列のオフセット（`offset`）には`0`が設定されます。
 
-`seeding`が`None`（JSONでは`null`または省略）の音素には、毎回ランダムなシードが使われます。
+同じ楽譜とクエリで音高と音量を再生成すると、各音素の`seeding`から同じ乱数列を再現できます。厳密には`frame_synthesis`は`seeding`を使わないため、同じクエリから音声合成しても波形が変わることがあります。
 
-古い形式の音声モデルに含まれるスタイルでは、この設定は無視されます。
-
-対応するモデルで[`FrameAudioQuery`]を生成するときに、各音素にランダムな[シード値]（`seed`）が設定されます。乱数列のオフセット（`offset`）には`0`が設定されます。
-
-同じ楽譜とクエリで音高と音量を再生成すると、各音素の`seeding`から同じ乱数列を再現できます。波形の生成には`seeding`を使わないため、同じクエリから合成しても波形が変わることがあります。
-
-`seeding`を自分で指定する場合は、`seed`と`offset`の両方が必須です。どちらも符号付き32ビット整数です。`offset`は、シード値から生成される乱数列を先頭から何フレーム分ずらして使うかを表します。負の値も指定できます。
+`seed`と`offset`は符号付き32ビット整数です。`offset`は、シード値から生成される乱数列を先頭から何フレーム分ずらして使うかを表します。負の値も指定できます。
 
 ```json
 { "phoneme": "a", "frame_length": 45, "seeding": { "seed": 42, "offset": -1 } }
 ```
 
 同じ楽譜内で`seed`が重複すると、`offset`にかかわらず音高・音量の再生成時に警告ログが出ます。
-
-## 音高の補正
-
-V2の歌唱モデルで`create_sing_frame_audio_query`または`create_sing_frame_f0`を使うと、推論した音高を滑らかにしてから、ノートごとに楽譜の音高に近づけます。
-
-`FrameAudioQuery.f0`を編集した場合、`create_sing_frame_volume`と`frame_synthesis`は編集した音高をそのまま使います。
-
-## テンション
-
-`FrameAudioQuery.tension`はフレームごとのテンションです。初期値は全フレーム`0.0`です。音素のフレーム長を編集した場合は、`tension`の長さも合計フレーム数に合わせてください。
-
-長さが合わない場合は警告が出ます。現在は推論時に不足分を`0.0`で補い、末尾の余分な値を無視します。次の破壊的変更リリースからは長さの不一致がエラーになる予定です。
-
-テンションはV2の音量推論と歌唱音声合成の両方に使われます。次の例では、`SINGING_TEACHER`と`SINGER`にそれぞれV2対応のスタイルIDを指定し、テンションを変更した後に音量を再推論してから合成します。
-
-```py
-frame_audio_query = synthesizer.create_sing_frame_audio_query(score, SINGING_TEACHER)
-frame_audio_query.tension = [0.5] * len(frame_audio_query.tension)
-frame_audio_query.volume = synthesizer.create_sing_frame_volume(
-    score, frame_audio_query, SINGING_TEACHER
-)
-wav = synthesizer.frame_synthesis(frame_audio_query, SINGER)
-```
 
 ## 音域調整
 
