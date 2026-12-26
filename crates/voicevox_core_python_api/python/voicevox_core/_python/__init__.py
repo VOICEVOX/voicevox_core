@@ -958,7 +958,15 @@ class FrameAudioQuery:
     """音声データをステレオ出力するか否か。"""
 
     tension: list[float]
-    """フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。省略時は全フレームが0.0になる。"""
+    """
+    フレームごとのテンション。
+
+    古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には
+    :class:`StyleMeta` からわかるようになる予定。仕様は
+    `VOICEVOX/voicevox_project#102 <https://github.com/VOICEVOX/voicevox_project/issues/102>`__ にて策定中。
+
+    コンストラクト時に省略するか ``None`` を指定すると、全フレームに ``0.0`` が設定される。
+    """
 
     def __init__(
         self,

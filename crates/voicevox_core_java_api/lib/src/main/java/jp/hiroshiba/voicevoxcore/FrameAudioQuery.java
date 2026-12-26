@@ -32,7 +32,14 @@ public final class FrameAudioQuery {
   /** フレームごとの基本周波数。 */
   @Expose @Nonnull public float[] f0;
 
-  /** フレームごとのテンション。V2の音量推論と歌唱音声合成に使う。{@code null}の場合は全フレームを0.0として扱う。 */
+  /**
+   * フレームごとのテンション。
+   *
+   * <p>古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には{@link StyleMeta}からわかるようになる予定。仕様は<a
+   * href="https://github.com/VOICEVOX/voicevox_project/issues/102">VOICEVOX/voicevox_project#102</a>にて策定中。
+   *
+   * <p>省略した場合や{@code null}を指定した場合は、全フレームを{@code 0.0}として扱う。
+   */
   @Expose @Nullable public float[] tension;
 
   /** フレームごとの音量。 */
