@@ -19,7 +19,8 @@ use voicevox_core::{
 
 use crate::{
     OpenJtalkRc, VoicevoxAudioFeature, VoicevoxAudioFeatureSlice, VoicevoxInitializeOptions,
-    VoicevoxOnnxruntime, VoicevoxSynthesizer, VoicevoxUserDict, VoicevoxVoiceModelFile,
+    VoicevoxOnnxruntime, VoicevoxSynthesisStream, VoicevoxSynthesizer, VoicevoxUserDict,
+    VoicevoxVoiceModelFile,
     helpers::{CApiError, CApiResult},
     object::{CApiObject, CApiObjectPtrExt as _, MaybeDeleted},
 };
@@ -317,12 +318,13 @@ fn metas_to_json(metas: &[CharacterMeta]) -> CString {
 }
 
 #[duplicate_item(
-    H                          B;
-    [ OpenJtalkRc ]            [ voicevox_core::blocking::OpenJtalk ];
-    [ VoicevoxUserDict ]       [ voicevox_core::blocking::UserDict ];
-    [ VoicevoxSynthesizer ]    [ voicevox_core::blocking::Synthesizer<voicevox_core::blocking::OpenJtalk> ];
-    [ VoicevoxVoiceModelFile ] [ voicevox_core::blocking::VoiceModelFile ];
-    [ VoicevoxAudioFeature ]   [ voicevox_core::AudioFeature ];
+    H                           B;
+    [ OpenJtalkRc ]             [ voicevox_core::blocking::OpenJtalk ];
+    [ VoicevoxUserDict ]        [ voicevox_core::blocking::UserDict ];
+    [ VoicevoxSynthesizer ]     [ voicevox_core::blocking::Synthesizer<voicevox_core::blocking::OpenJtalk> ];
+    [ VoicevoxVoiceModelFile ]  [ voicevox_core::blocking::VoiceModelFile ];
+    [ VoicevoxAudioFeature ]    [ voicevox_core::AudioFeature ];
+    [ VoicevoxSynthesisStream ] [ parking_lot::Mutex<voicevox_core::blocking::SynthesisStream<'static>> ];
 )]
 impl CApiObject for H {
     type RustApiObject = B;

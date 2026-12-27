@@ -8,7 +8,7 @@ use std::{
 use typed_floats::{NonNaNFinite, PositiveFinite};
 use uuid::Uuid;
 use voicevox_core::{
-    __internal::interop::{InvalidWordError, Validate},
+    __internal::interop::{AudioSegmentation, InvalidWordError, Validate},
     AccelerationMode, AccentPhrase, AudioQuery, FrameAudioQuery, FramePhoneme, Mora, Note, Score,
     UserDictWord, VoiceModelId,
 };
@@ -20,9 +20,9 @@ use tracing::error;
 
 use crate::{
     VoicevoxAccelerationMode, VoicevoxAudioQueryFrameLengthOptions, VoicevoxInitializeOptions,
-    VoicevoxLoadVoiceModelOptions, VoicevoxOnExistingVoiceModelId, VoicevoxSynthesisOptions,
-    VoicevoxTtsOptions, VoicevoxUserDictWord, VoicevoxUserDictWordType,
-    result_code::VoicevoxResultCode,
+    VoicevoxLoadVoiceModelOptions, VoicevoxOnExistingVoiceModelId,
+    VoicevoxStreamingSynthesisOptions, VoicevoxSynthesisOptions, VoicevoxTtsOptions,
+    VoicevoxUserDictWord, VoicevoxUserDictWordType, result_code::VoicevoxResultCode,
 };
 
 pub(crate) fn into_result_code_with_error(result: CApiResult<()>) -> VoicevoxResultCode {
@@ -79,6 +79,8 @@ pub(crate) fn into_result_code_with_error(result: CApiResult<()>) -> VoicevoxRes
             Err(StartOutOfBounds { .. }) => VOICEVOX_RESULT_START_OUT_OF_BOUNDS_ERROR,
             Err(EndOutOfBounds { .. }) => VOICEVOX_RESULT_END_OUT_OF_BOUNDS_ERROR,
             Err(StartExceedsEnd { .. }) => VOICEVOX_RESULT_START_EXCEEDS_END_ERROR,
+            Err(StartOffsetOutOfBounds { .. }) => VOICEVOX_RESULT_START_OFFSET_OUT_OF_BOUNDS_ERROR,
+            Err(SegmentLengthTooShort { .. }) => VOICEVOX_RESULT_SEGMENT_LENGTH_TOO_SHORT_ERROR,
             Err(InvalidUuid(_)) => VOICEVOX_RESULT_INVALID_UUID_ERROR,
         }
     }
@@ -120,6 +122,13 @@ pub(crate) enum CApiError {
     EndOutOfBounds { end: usize, len: usize },
     #[error("始端が終端を超過しています: {start} > {end}")]
     StartExceedsEnd { start: usize, end: usize },
+    #[error("音声の開始位置が範囲外です: 開始位置は{start_offset}秒、総フレーム数は{frame_length}")]
+    StartOffsetOutOfBounds {
+        start_offset: f64,
+        frame_length: usize,
+    },
+    #[error("音声の区間長が短すぎます: {segment_length}秒")]
+    SegmentLengthTooShort { segment_length: f64 },
     #[error("無効なUUIDです: {0}")]
     InvalidUuid(uuid::Error),
 }
@@ -286,6 +295,18 @@ impl Default for VoicevoxInitializeOptions {
 impl Default for VoicevoxSynthesisOptions {
     fn default() -> Self {
         Self {
+            enable_interrogative_upspeak:
+                voicevox_core::__internal::interop::DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK,
+        }
+    }
+}
+
+impl Default for VoicevoxStreamingSynthesisOptions {
+    fn default() -> Self {
+        let segmentation = AudioSegmentation::default();
+        Self {
+            start_offset: segmentation.start_offset_in_secs,
+            segment_length: segmentation.segment_length_in_secs,
             enable_interrogative_upspeak:
                 voicevox_core::__internal::interop::DEFAULT_ENABLE_INTERROGATIVE_UPSPEAK,
         }

@@ -76,6 +76,8 @@ impl assert_cdylib::TestCase for TestCase {
             c_api::VoicevoxResultCode_VOICEVOX_RESULT_USE_USER_DICT_ERROR,
             c_api::VoicevoxResultCode_VOICEVOX_RESULT_INVALID_USER_DICT_WORD_ERROR,
             c_api::VoicevoxResultCode_VOICEVOX_RESULT_INVALID_UUID_ERROR,
+            c_api::VoicevoxResultCode_VOICEVOX_RESULT_START_OFFSET_OUT_OF_BOUNDS_ERROR,
+            c_api::VoicevoxResultCode_VOICEVOX_RESULT_SEGMENT_LENGTH_TOO_SHORT_ERROR,
         ] {
             std::assert_eq!(
                 SNAPSHOTS.result_messages[&result_code],

@@ -71,6 +71,7 @@
         - `ヰ`（`i`）
         - `ヱ`（`e`）
         - `ヲ`（`o`）
+- \[C\] `voicevox_synthesizer_streaming_synthesis`および関連する型と関数が追加されます ([#1514])。
 - \[ダウンローダー\] [VOICEVOX/voicevox\_vvm]の`0.18.*`をサポートするようになります ([#1513])。
 
 ### Changed
@@ -79,6 +80,7 @@
 - \[Rust\] 依存ライブラリが変化します ([#1511], [#1513])。
     - \[normal\] \[追加\] `rubato@5`: `^5.1.1` (`default-features = false`)
     - \[normal\] \[変更\] `rand@0.10`: `sys_rng`フィーチャを有効化
+- \[C\] `voicevox_synthesizer_streaming_synthesis`が返すエラーとして`VOICEVOX_RESULT_START_OFFSET_OUT_OF_BOUNDS_ERROR`と`VOICEVOX_RESULT_SEGMENT_LENGTH_TOO_SHORT_ERROR`が追加されます ([#1514])。
 
 ## [0.17.2] - 2026-12-24 (+09:00)
 
@@ -1733,6 +1735,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1511]: https://github.com/VOICEVOX/voicevox_core/pull/1511
 [#1512]: https://github.com/VOICEVOX/voicevox_core/issues/1512
 [#1513]: https://github.com/VOICEVOX/voicevox_core/pull/1513
+[#1514]: https://github.com/VOICEVOX/voicevox_core/pull/1514
 [#1516]: https://github.com/VOICEVOX/voicevox_core/pull/1516
 [#1517]: https://github.com/VOICEVOX/voicevox_core/pull/1517
 [#1518]: https://github.com/VOICEVOX/voicevox_core/pull/1518

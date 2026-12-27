@@ -214,8 +214,6 @@ wav = wav_from_s16le(
 )
 ```
 
-C APIにおける`streaming_synthesis`は未実装です。代わりに`create_audio_feature`と`render`が利用できます。
-
 TODO: 以下の内容を解説予定です。
 
 - `create_audio_feature`に`24000`以外の`output_sampling_rate`を与えるのは非推奨で、リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討すべきという話
