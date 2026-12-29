@@ -56,6 +56,7 @@ pub(crate) fn split_mora(
         }
     }
 
+    // TODO: MSRVが1.100.0になったら`Vec::from_fn`で`vowel_indexes`と同じ長さの子音列を作る
     let mut consonant_phoneme_list = vec![OptionalConsonant::None];
     for i in 0..(vowel_indexes.len() - 1) {
         let prev = vowel_indexes[i];

@@ -7,7 +7,7 @@ files:
 
 ignore_actions:
   - name: dtolnay/rust-toolchain
-    ref: master
+    ref: master|nightly
   - name: dtolnay/install
     ref: cargo-docs-rs
   - name: taiki-e/install-action

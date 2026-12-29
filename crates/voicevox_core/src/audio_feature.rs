@@ -14,7 +14,7 @@ use ref_cast::{RefCastCustom, ref_cast_custom};
 
 use crate::{
     StyleId, assert::assert_send_sync, core::adjust::MARGIN, dim::AUDIO_FEATURE_BINS,
-    engine::PcmOptions,
+    engine::resample::PcmOptions,
 };
 
 /// 音声の中間表現。
@@ -209,6 +209,7 @@ impl AudioFeatureSlice<'_> {
                         partition_point(len, |i| internal_state[..i].get(range.clone()).is_none());
                     i..i
                 } else {
+                    // TODO: MSRVが1.98.0になったら空でない場合の範囲計算に`[T]::subslice_range`を使う
                     const _: () = assert!(mem::size_of::<_Frame<'_>>() > 0);
                     // SAFETY: No matter how `range` implements `SliceIndex`, `<[_Frame<'a>]>::get`
                     // cannot return outside non-empty `[_Frame<'a>]` for all `'a`.
@@ -421,7 +422,7 @@ mod tests {
     use itertools::{chain, iproduct};
     use pretty_assertions::assert_eq;
 
-    use crate::{core::adjust::MARGIN, dim::AUDIO_FEATURE_BINS, engine::PcmOptions};
+    use crate::{core::adjust::MARGIN, dim::AUDIO_FEATURE_BINS, engine::resample::PcmOptions};
 
     use super::{AudioFeature, AudioFeatureOutOfBoundsError, AudioFeatureSliceExt as _};
 

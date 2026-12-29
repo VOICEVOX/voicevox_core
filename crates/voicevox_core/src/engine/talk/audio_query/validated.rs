@@ -1,6 +1,5 @@
 use std::{borrow::Cow, num::NonZero};
 
-use tracing::warn;
 use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 
 use crate::{
@@ -76,18 +75,9 @@ impl AudioQuery {
     ///
     /// - [`accent_phrases`]の要素のうちいずれかが[不正]。
     ///
-    /// # Warnings
-    ///
-    /// 次の状態に対しては[`WARN`]レベルのログを出す。将来的にはエラーになる予定。
-    ///
-    /// - [`output_sampling_rate`]が`24000`以外の値（将来的に解消予定。cf. [#762]）。
-    ///
     /// [`ErrorKind::InvalidQuery`]: crate::ErrorKind::InvalidQuery
-    /// [`WARN`]: tracing::Level::WARN
     /// [`accent_phrases`]: Self::accent_phrases
-    /// [`output_sampling_rate`]: Self::output_sampling_rate
     /// [不正]: AccentPhrase::validate
-    /// [#762]: https://github.com/VOICEVOX/voicevox_core/issues/762
     #[cfg_attr(doc, doc(alias = "voicevox_audio_query_validate"))]
     pub fn validate(&self) -> crate::Result<()> {
         self.to_validated().map(|_| ())
@@ -346,10 +336,6 @@ impl<'original> ValidatedAudioQuery<'original> {
         let post_phoneme_length = *post_phoneme_length;
         let output_sampling_rate = *output_sampling_rate;
         let output_stereo = *output_stereo;
-
-        if output_sampling_rate != SamplingRate::default() {
-            warn!("`output_sampling_rate` should be `DEFAULT_SAMPLING_RATE`"); // FIXME: `{}`を忘れてる
-        }
 
         let accent_phrases = accent_phrases
             .iter()

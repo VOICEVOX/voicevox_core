@@ -19,6 +19,7 @@ download = [
   "dep:hex",
   "dep:itertools",
   "dep:process_path",
+  "dep:relative-path",
   "dep:reqwest",
   "dep:serde",
   "dep:serde_with",
@@ -49,7 +50,7 @@ tar = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 
 [target."cfg(unix)".dependencies]
-relative-path.workspace = true
+relative-path = { workspace = true, optional = true }
 
 [lints.rust]
 unsafe_code = "forbid"

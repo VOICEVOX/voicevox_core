@@ -6,10 +6,10 @@ license.workspace = true
 
 [features]
 default = []
-c-api = ["dep:bindgen"]
+c-api = ["dep:bindgen", "dep:libloading"]
 
 [dependencies]
-libloading.workspace = true
+libloading = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 

@@ -1,11 +1,6 @@
-use std::{fmt, num::NonZero};
+use std::num::NonZero;
 
-use duplicate::duplicate_item;
-use pastey::paste;
-use serde::{
-    Deserialize, Deserializer, Serialize,
-    de::{self, Unexpected},
-};
+use serde::{Deserialize, Serialize};
 
 use crate::{
     error::{InvalidQueryError, InvalidQueryErrorSource},
@@ -14,11 +9,22 @@ use crate::{
 
 /// サンプリングレート（Hz）。
 ///
-/// `24000`以外の値は現状推奨されない。
+/// 次の破壊的変更リリースのときにこの型は削除される予定。
 #[derive(
-    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, derive_more::Display, Serialize,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Debug,
+    derive_more::Display,
+    Deserialize,
+    Serialize,
 )]
-pub struct SamplingRate(NonZero<u32>);
+#[serde(transparent)]
+pub struct SamplingRate(pub NonZero<u32>);
 
 impl SamplingRate {
     pub(crate) const DEFAULT: Self = Self(DEFAULT_SAMPLING_RATE);
@@ -27,25 +33,18 @@ impl SamplingRate {
     ///
     /// # Errors
     ///
-    /// 与えられた値が`24000`の倍数ではない、もしくは`0`のとき[`ErrorKind::InvalidQuery`]を表わすエラーを返す。
+    /// 与えられた値が`0`のとき[`ErrorKind::InvalidQuery`]を表すエラーを返す。
     ///
     /// [`ErrorKind::InvalidQuery`]: crate::ErrorKind::InvalidQuery
     pub fn new(n: u32) -> crate::Result<Self> {
-        Self::new_(n).map_err(Into::into)
-    }
-
-    pub(super) fn new_(n: u32) -> Result<Self, InvalidQueryError> {
-        let error = |source| InvalidQueryError {
-            what: "サンプリングレート",
-            value: Some(Box::new(n) as _),
-            source: Some(source),
-        };
-
-        let n = NonZero::new(n)
-            .ok_or_else(|| error(InvalidQueryErrorSource::IsNotMultipleOfBaseSamplingRate))?; // TODO: `IsZero`にする
-        (n.get() % DEFAULT_SAMPLING_RATE.get() == 0)
-            .then_some(Self(n))
-            .ok_or_else(|| error(InvalidQueryErrorSource::IsNotMultipleOfBaseSamplingRate))
+        NonZero::new(n).map(Self).ok_or_else(|| {
+            InvalidQueryError {
+                what: "サンプリングレート",
+                value: Some(Box::new(n)),
+                source: Some(InvalidQueryErrorSource::IsZero),
+            }
+            .into()
+        })
     }
 
     pub fn get(self) -> NonZero<u32> {
@@ -77,51 +76,28 @@ impl TryFrom<NonZero<u32>> for SamplingRate {
     type Error = crate::Error;
 
     fn try_from(n: NonZero<u32>) -> Result<Self, Self::Error> {
-        Self::new(n.get())
+        Ok(Self(n))
     }
 }
 
-impl<'de> Deserialize<'de> for SamplingRate {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        return deserializer.deserialize_u32(Visitor);
+#[cfg(test)]
+mod tests {
+    use super::SamplingRate;
 
-        struct Visitor;
-
-        impl de::Visitor<'_> for Visitor {
-            type Value = SamplingRate;
-
-            fn expecting(&self, fmt: &mut fmt::Formatter<'_>) -> fmt::Result {
-                write!(
-                    fmt,
-                    "a 32-bit unsigned integer that is a non-zero multiple of \
-                     {DEFAULT_SAMPLING_RATE}",
-                )
-            }
-
-            #[duplicate_item(
-                T to_u32 unexpected ;
-                [ u8 ] [ |v| Some(u32::from(v)) ] [ |v| Unexpected::Unsigned(u64::from(v)) ];
-                [ u16 ] [ |v| Some(u32::from(v)) ] [ |v| Unexpected::Unsigned(u64::from(v)) ];
-                [ u32 ] [ Some ] [ |v| Unexpected::Unsigned(u64::from(v)) ];
-                [ u64 ] [ |v| u32::try_from(v).ok() ] [ |v| Unexpected::Unsigned(v) ];
-                [ i8 ] [ |v| u32::try_from(v).ok() ] [ |v| Unexpected::Signed(i64::from(v)) ];
-                [ i16 ] [ |v| u32::try_from(v).ok() ] [ |v| Unexpected::Signed(i64::from(v)) ];
-                [ i32 ] [ |v| u32::try_from(v).ok() ] [ |v| Unexpected::Signed(i64::from(v)) ];
-                [ i64 ] [ |v| u32::try_from(v).ok() ] [ |v| Unexpected::Signed(v) ];
-            )]
-            paste! {
-                fn [<visit_ T>] <E>(self, v: T) -> Result<Self::Value, E>
-                where
-                    E: de::Error,
-                {
-                    (to_u32)(v)
-                        .and_then(|v| SamplingRate::new_(v).ok())
-                        .ok_or_else(|| de::Error::invalid_value((unexpected)(v), &self))
-                }
-            }
+    #[test]
+    fn accepts_nonzero_rates() {
+        for rate in [1, 12000, 16000, 24000, 44100, 48000, u32::MAX] {
+            let json = rate.to_string();
+            let sampling_rate = SamplingRate::new(rate).unwrap();
+            assert_eq!(sampling_rate, serde_json::from_str(&json).unwrap());
+            assert_eq!(json, serde_json::to_string(&sampling_rate).unwrap());
+        }
+        assert_eq!(
+            crate::ErrorKind::InvalidQuery,
+            SamplingRate::new(0).unwrap_err().kind()
+        );
+        for json in ["0", "-1", "4294967296"] {
+            assert!(serde_json::from_str::<SamplingRate>(json).is_err());
         }
     }
 }

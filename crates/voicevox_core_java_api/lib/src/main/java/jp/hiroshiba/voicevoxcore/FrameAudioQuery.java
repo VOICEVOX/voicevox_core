@@ -75,12 +75,6 @@ public final class FrameAudioQuery {
    *
    * <p>不正であるとは、{@code @throws}で示す条件を満たすことである。
    *
-   * <p>また次の状態に対してはログで警告を出す。将来的にはエラーになる予定。
-   *
-   * <ul>
-   *   <li>{@link #outputSamplingRate}が{@code 24000}以外の値（エラーと同様将来的に解消予定）。
-   * </ul>
-   *
    * @throws InvalidQueryException 次のうちどれかを満たす場合
    *     <ul>
    *       <li>JSONへのシリアライズが不可。
@@ -96,13 +90,7 @@ public final class FrameAudioQuery {
    *             <li>{@link #f0}の要素が負。
    *             <li>{@link #phonemes}の要素のうちいずれかが不正。
    *             <li>{@link #volumeScale}が負。
-   *             <li>{@link #outputSamplingRate}が以下の値を取る。
-   *                 <ul>
-   *                   <li>{@code 0}以下の値。
-   *                   <li>2<sup>32</sup>-1を超過する値。
-   *                   <li>{@code 24000}の倍数以外（将来的に解消予定。cf. <a
-   *                       href="https://github.com/VOICEVOX/voicevox_core/issues/762">#762</a>）。
-   *                 </ul>
+   *             <li>{@link #outputSamplingRate}が{@code 0}以下。
    *           </ul>
    *     </ul>
    */

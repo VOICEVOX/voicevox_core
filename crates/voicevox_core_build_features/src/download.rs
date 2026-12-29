@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context as _, anyhow, bail, ensure};
-use camino::Utf8PathBuf;
+use camino::{Utf8Path, Utf8PathBuf};
 use itertools::Itertools as _;
 use serde::Deserialize;
 use serde_with::{hex::Hex, serde_as};
@@ -35,7 +35,8 @@ pub fn download(add_link_search: bool) -> anyhow::Result<Utf8PathBuf> {
         }
     };
 
-    let mut lib_dir = OUT_DIR.ancestors().nth(4).unwrap();
+    let profile_dir = profile_dir(&OUT_DIR)?;
+    let mut lib_dir = profile_dir.parent().unwrap();
     if lib_dir.file_name() == Some(&TARGET) {
         lib_dir = lib_dir.parent().unwrap();
     }
@@ -117,8 +118,12 @@ pub fn download(add_link_search: bool) -> anyhow::Result<Utf8PathBuf> {
         println!("cargo::rustc-link-search=native={lib_dir}");
     }
 
-    let dst = OUT_DIR.ancestors().nth(3).unwrap();
-    for dst in [dst, &*dst.join("examples"), &*dst.join("deps")] {
+    for dst in [
+        profile_dir,
+        &profile_dir.join("examples"),
+        &profile_dir.join("deps"),
+    ] {
+        fs_err::create_dir_all(dst)?;
         // TODO: MSRVを1.91にしたら`std::iter::chain`にする
         for file_name in itertools::chain([&**lib_versioned_file_name], lib_symlink_file_name) {
             let dst = &dst.join(file_name);
@@ -132,6 +137,15 @@ pub fn download(add_link_search: bool) -> anyhow::Result<Utf8PathBuf> {
         }
     }
     Ok(lib_path)
+}
+
+fn profile_dir(out_dir: &Utf8Path) -> anyhow::Result<&Utf8Path> {
+    // Cargo 1.100.0で`build/<crate>-<hash>/out`が`build/<crate>/<hash>/out`に変わった。
+    out_dir
+        .ancestors()
+        .find(|dir| dir.file_name() == Some("build"))
+        .and_then(Utf8Path::parent)
+        .with_context(|| format!("could not find the profile directory from OUT_DIR={out_dir}"))
 }
 
 fn lib_versioned_file_name(version: &str) -> anyhow::Result<String> {

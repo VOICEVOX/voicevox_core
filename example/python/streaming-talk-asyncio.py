@@ -176,7 +176,6 @@ def spawn_stream(stream: SynthesisStream) -> AsyncGenerator[bytes]:
     async def render_all() -> None:
         try:
             async for segment in stream:
-                assert segment != b""
                 segments.put_nowait(segment)
         finally:
             segments.put_nowait(None)
@@ -185,7 +184,9 @@ def spawn_stream(stream: SynthesisStream) -> AsyncGenerator[bytes]:
 
     async def gen() -> AsyncGenerator[bytes]:
         try:
-            while segment := await segments.get():
+            # `output_sampling_rate`を調整してダウンサンプルした上で
+            # `segment_length`を極端に小さくすると、`segment == b""`であることがある
+            while (segment := await segments.get()) is not None:
                 yield segment
             await rendering
         finally:

@@ -6,7 +6,6 @@ use crate::{
         song::queries::Key,
         talk::{KanaParseError, user_dict::InvalidWordError},
     },
-    frame::DEFAULT_SAMPLING_RATE,
 };
 //use engine::
 use duplicate::duplicate_item;
@@ -299,8 +298,8 @@ pub(crate) enum InvalidQueryErrorSource {
     #[error("アクセント位置はモーラ数を超過してはいけません")]
     TooLargeAccent,
 
-    #[error("0より大きい{DEFAULT_SAMPLING_RATE}の倍数でなければなりません")]
-    IsNotMultipleOfBaseSamplingRate,
+    #[error("0より大きい値でなければなりません")]
+    IsZero,
 
     #[error("lyricが空文字列の場合、keyはnullである必要があります。")]
     UnnecessaryKeyForPau,

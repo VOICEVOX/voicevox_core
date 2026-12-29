@@ -1,5 +1,4 @@
 use std::{
-    env,
     ffi::{CStr, CString},
     io::Cursor,
     mem::{self, MaybeUninit},
@@ -8,15 +7,11 @@ use std::{
 };
 
 use assert_cmd::assert::AssertResult;
-use const_format::concatcp;
 use libloading::Library;
 use serde::{Deserialize, Serialize};
 use test_util::{
     OPEN_JTALK_DIC_DIR,
-    c_api::{
-        self, CApi, VOICEVOX_FRAME_RATE, VoicevoxInitializeOptions, VoicevoxLoadOnnxruntimeOptions,
-        VoicevoxResultCode,
-    },
+    c_api::{self, CApi, VOICEVOX_FRAME_RATE, VoicevoxInitializeOptions, VoicevoxResultCode},
 };
 use waveadapter::header::{FmtChunk, WavParams};
 
@@ -51,32 +46,7 @@ impl assert_cdylib::TestCase for TestCase {
             unsafe { model.assume_init() }
         };
 
-        let onnxruntime = {
-            let mut onnxruntime = MaybeUninit::uninit();
-            assert_ok(unsafe {
-                // SAFETY:
-                // - A `CStr` is a valid string.
-                // - `onnxruntime` is valid for writes.
-                lib.voicevox_onnxruntime_load_once(
-                    VoicevoxLoadOnnxruntimeOptions {
-                        filename: CStr::from_bytes_with_nul(
-                            concatcp!(
-                                env::consts::DLL_PREFIX,
-                                "onnxruntime",
-                                env::consts::DLL_SUFFIX,
-                                '\0'
-                            )
-                            .as_ref(),
-                        )
-                        .expect("this ends with nul")
-                        .as_ptr(),
-                    },
-                    onnxruntime.as_mut_ptr(),
-                )
-            });
-            // SAFETY: `voicevox_onnxruntime_load_once` initializes `onnxruntime` if succeeded.
-            unsafe { onnxruntime.assume_init() }
-        };
+        let onnxruntime = super::load_onnxruntime(&lib);
 
         let openjtalk = {
             let mut openjtalk = MaybeUninit::uninit();

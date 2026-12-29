@@ -175,13 +175,15 @@ def spawn_stream(stream: SynthesisStream) -> Generator[bytes]:
     segments = queue.Queue[bytes | None](maxsize=operator.length_hint(stream) + 1)
     stop_rendering = Event()
 
+    # `output_sampling_rate`を調整してダウンサンプルした上で
+    # `segment_length`を極端に小さくすると、`segment == b""`であることがある
+
     def render_all() -> None:
         try:
             while not stop_rendering.is_set():
                 segment = next(stream, None)
                 if segment is None:
                     break
-                assert segment != b""
                 segments.put_nowait(segment)
         finally:
             segments.put_nowait(None)
@@ -189,7 +191,7 @@ def spawn_stream(stream: SynthesisStream) -> Generator[bytes]:
     with ThreadPoolExecutor(max_workers=1) as executor:
         rendering = executor.submit(render_all)
         try:
-            while segment := segments.get():
+            while (segment := segments.get()) is not None:
                 yield segment
             rendering.result()
         finally:
