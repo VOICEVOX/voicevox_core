@@ -67,6 +67,7 @@ jobs:
           }}
           version=${{ inputs.version || '0.0.0' }}
 
+          # FIXME: https://github.com/orgs/community/discussions/211885 が収まったらCIでもmacOSを動かす
           includes='[
             {
               "os": "windows-2022",
@@ -129,7 +130,7 @@ jobs:
               "c_release_format": "plain-cdylib",
               "python_whl": true,
               "java": true,
-              "can_skip_in_simple_test": false
+              "can_skip_in_simple_test": true
             },
             {
               "os": "macos-15-intel",
