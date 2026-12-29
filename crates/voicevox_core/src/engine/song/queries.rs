@@ -814,9 +814,16 @@ mod tests {
 
     use itertools::iproduct;
     use rstest::rstest;
+    use serde_json::json;
 
-    use super::{Note, OptionalLyric, key::Key};
-    use crate::engine::mora_mappings::MORA_KANA_TO_MORA_PHONEMES;
+    use super::{
+        super::super::{
+            acoustic_feature_extractor::{NonPauBaseVowel, OptionalConsonant},
+            mora_mappings::MORA_KANA_TO_MORA_PHONEMES,
+        },
+        Note, OptionalLyric,
+        key::Key,
+    };
 
     #[test]
     fn key_new_works() {
@@ -917,18 +924,12 @@ mod tests {
             }
         }
 
-        fn assert_valid_song_lyric(
-            text: &str,
-            phonemes: (
-                crate::engine::acoustic_feature_extractor::OptionalConsonant,
-                crate::engine::acoustic_feature_extractor::NonPauBaseVowel,
-            ),
-        ) {
+        fn assert_valid_song_lyric(text: &str, phonemes: (OptionalConsonant, NonPauBaseVowel)) {
             let lyric = text.parse::<OptionalLyric>().unwrap();
             assert_eq!(text, lyric.as_ref());
             assert_eq!([phonemes], lyric.phonemes().as_slice());
 
-            let note = serde_json::from_value::<Note>(serde_json::json!({
+            let note = serde_json::from_value::<Note>(json!({
                 "key": 60,
                 "frame_length": 1,
                 "lyric": text,
