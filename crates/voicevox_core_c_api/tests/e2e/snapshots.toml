@@ -72,19 +72,29 @@ metas = '''
 ]'''
 stderr.windows = '''
 {timestamp}  WARN voicevox_core::compatible_engine: ONNX Runtimeのロードまたは初期化ができませんでした
-{timestamp}  WARN voicevox_core::compatible_engine: falling back to `{onnxruntime_filename}`
+{timestamp}  WARN voicevox_core::compatible_engine: falling back to `onnxruntime.dll`
 {windows-video-cards}
 {timestamp}  INFO voicevox_core::synthesizer: CPUを利用します
 '''
 stderr.unix = '''
 {timestamp}  WARN voicevox_core::compatible_engine: ONNX Runtimeのロードまたは初期化ができませんでした
-{timestamp}  WARN voicevox_core::compatible_engine: falling back to `{onnxruntime_filename}`
+{timestamp}  WARN voicevox_core::compatible_engine: falling back to `{voicevox_onnxruntime_unversioned_filename}`
+{timestamp}  WARN voicevox_core::compatible_engine: ONNX Runtimeのロードまたは初期化ができませんでした
+{timestamp}  WARN voicevox_core::compatible_engine: falling back to `{onnxruntime_versioned_filename}`
+{timestamp}  WARN voicevox_core::compatible_engine: ONNX Runtimeのロードまたは初期化ができませんでした
+{timestamp}  WARN voicevox_core::compatible_engine: falling back to `{onnxruntime_unversioned_filename}`
 {timestamp}  INFO voicevox_core::synthesizer: CPUを利用します
 '''
 
 [compatible_engine_load_model_before_initialize]
 last_error_message = "Statusが初期化されていません"
 stderr = ""
+
+[deprecated_fn_warnings]
+stderr = '''
+{timestamp}  WARN voicevox_core: 'voicevox_json_free' is deprecated. use 'voicevox_string_free' instead
+{timestamp}  WARN voicevox_core: 'voicevox_wav_free' is deprecated. use 'voicevox_bytes_free' instead
+'''
 
 [double_delete_openjtalk]
 stderr_matches_all = [
@@ -129,8 +139,8 @@ result_messages.0 = "エラーが発生しませんでした"
 result_messages.1 = "OpenJTalkの辞書が読み込まれていません"
 result_messages.3 = "サポートされているデバイス情報取得中にエラーが発生しました"
 result_messages.4 = "GPU機能をサポートすることができません"
-result_messages.6 = "指定されたIDに対するスタイルが見つかりませんでした。音声モデルが読み込まれていないか、読み込みが解除されています"
-result_messages.7 = "指定されたIDに対する音声モデルが見つかりませんでした。読み込まれていないか、読み込みが既に解除されています"
+result_messages.6 = "指定されたIDと機能に対するスタイルが見つかりませんでした"
+result_messages.7 = "指定されたIDに対する音声モデルが見つかりませんでした。読み込まれていないか、既に取り除かれています"
 result_messages.8 = "正常に推論することができませんでした"
 result_messages.11 = "入力テキストの解析に失敗しました"
 result_messages.12 = "入力テキストが無効なUTF-8データでした"
@@ -156,6 +166,17 @@ result_messages.33 = "無効なFrameAudioQueryです"
 result_messages.34 = "無効なFramePhonemeです"
 stderr = ''
 
+[render_empty]
+stderr.windows = '''
+{windows-video-cards}
+{timestamp}  INFO voicevox_core::synthesizer: CPUを利用します
+{timestamp}  WARN voicevox_core::slice_owner: `voicevox_empty_bytes`を解放することはできません
+'''
+stderr.unix = '''
+{timestamp}  INFO voicevox_core::synthesizer: CPUを利用します
+{timestamp}  WARN voicevox_core::slice_owner: `voicevox_empty_bytes`を解放することはできません
+'''
+
 [simple_tts]
 output."こんにちは、音声合成の世界へようこそ".wav_length = 176172
 stderr.windows = '''
@@ -168,6 +189,16 @@ stderr.unix = '''
 
 [song]
 output.phoneme_lengths = [13, 2, 39, 6, 40, 5, 45, 15]
+stderr.windows = '''
+{windows-video-cards}
+{timestamp}  INFO voicevox_core::synthesizer: CPUを利用します
+'''
+stderr.unix = '''
+{timestamp}  INFO voicevox_core::synthesizer: CPUを利用します
+'''
+
+[streaming_talk]
+output."こんにちは、音声合成の世界へようこそ".wav_length = 186412
 stderr.windows = '''
 {windows-video-cards}
 {timestamp}  INFO voicevox_core::synthesizer: CPUを利用します

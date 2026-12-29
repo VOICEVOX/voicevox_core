@@ -15,7 +15,7 @@ harness = false
 name = "e2e"
 
 [features]
-load-onnxruntime = ["voicevox_core/load-onnxruntime"]
+load-onnxruntime = ["voicevox_core/load-onnxruntime", "dep:const_format", "dep:process_path"]
 link-onnxruntime = ["voicevox_core/link-onnxruntime"]
 
 [dependencies]
@@ -25,7 +25,7 @@ boxcar.workspace = true
 camino.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 colorchoice.workspace = true
-const_format.workspace = true
+const_format = { workspace = true, optional = true }
 duplicate.workspace = true
 easy-ext.workspace = true
 educe.workspace = true
@@ -33,7 +33,7 @@ either.workspace = true
 libc.workspace = true
 ndarray.workspace = true
 parking_lot = { workspace = true, features = ["arc_lock"] }
-process_path.workspace = true
+process_path = { workspace = true, optional = true }
 ref-cast.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }
 thiserror.workspace = true
@@ -48,16 +48,19 @@ anyhow.workspace = true
 assert_cmd = { workspace = true, features = ["color-auto"] }
 cargo_metadata.workspace = true
 clap = { workspace = true, features = ["derive"] }
+const_format.workspace = true
 duct.workspace = true
 easy-ext.workspace = true
 inventory.workspace = true
 indexmap = { workspace = true, features = ["serde"] }
+indoc.workspace = true
 itertools.workspace = true
 libloading.workspace = true
 libtest-mimic.workspace = true
 ndarray.workspace = true
 ndarray-stats.workspace = true
 predicates.workspace = true
+process_path.workspace = true
 regex.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_with.workspace = true
@@ -65,6 +68,7 @@ tempfile.workspace = true
 test_util = { workspace = true, features = ["c-api"] }
 toml.workspace = true
 typetag.workspace = true
+waveadapter.workspace = true
 
 [lints.rust]
 unsafe_code = "allow" # C APIのための操作

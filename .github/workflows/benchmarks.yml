@@ -15,6 +15,7 @@ on:
       - crates/voicevox_core/src/**
       - crates/voicevox_core_build_features/Cargo.toml
       - crates/voicevox_core_build_features/onnxruntime-libs.toml
+      - crates/voicevox_core_build_features/onnxruntime-version-for-test.txt
       - crates/voicevox_core_build_features/src/**
       - crates/voicevox_core_macros/Cargo.toml
       - crates/voicevox_core_macros/src/**
@@ -29,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Rust toolchain, cache and cargo-codspeed binary
         uses: moonrepo/setup-rust@abb2d32350334249b178c401e5ec5836e0cd88d3 # v1.3.0
@@ -45,7 +46,7 @@ jobs:
         run: cargo codspeed build -p voicevox_core --bench simulation --features load-onnxruntime -m simulation
 
       - name: Run the benchmarks
-        uses: CodSpeedHQ/action@93bbfdc546455345ae00c6f4e100a37838b37bcf # v4.14.0
+        uses: CodSpeedHQ/action@821a40cd6c80e3cfe387caf55668287addd808da # v5.5.0
         with:
           run: cargo codspeed run
           mode: simulation

@@ -5,7 +5,7 @@ runs:
   using: composite
   steps:
     - name: Install cargo-binstall
-      uses: taiki-e/install-action@58e862542551f667fa44c8a2a4a1d64ad477c96a # v2.75.17
+      uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
       with:
         tool: cargo-binstall
     - name: Install cargo-deny

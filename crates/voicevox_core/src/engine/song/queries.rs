@@ -132,13 +132,14 @@ pub struct Note {
 
     /// 音符のフレーム長。
     ///
-    /// 秒数に93.75をかけ、端数を調整して整数にしたもの。例として125BPM (_**B**eats **P**er
+    /// 秒数に[`FRAME_RATE`]=93.75をかけ、端数を調整して整数にしたもの。例として125BPM (_**B**eats **P**er
     /// **M**inute_)における一拍は:
     ///
     /// 93.75\[フレーム/秒\] / (125\[拍/分\] / 60\[秒/分\]) = `45`\[フレーム/拍\]
     ///
     /// ここで設定した値は分割された上で[`FramePhoneme::frame_length`]に割り当てられる。どのように分割されるのかについては[子音の侵食]を参照。
     ///
+    /// [`FRAME_RATE`]: crate::FRAME_RATE
     /// [子音の侵食]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/song.md#子音の侵食
     pub frame_length: U53,
 }
@@ -448,6 +449,7 @@ impl From<&'_ FramePhoneme> for serde_json::Value {
 pub struct NoteId(pub Arc<str>);
 
 impl FromStr for NoteId {
+    // TODO: MSRVが1.100.0になったら`Infallible`を`!`にする
     type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
@@ -518,6 +520,7 @@ mod key {
         /// 最大値。`127`。
         pub const MAX: Self = Self(127);
 
+        // TODO: MSRVが1.97.0になったら`Key::MAX.0.bit_width()`にする
         /// ビット長。
         pub const BITS: u32 = u8::BITS - Key::MAX.0.leading_zeros();
 
@@ -756,7 +759,7 @@ mod optional_lyric {
         /// # Invariant
         ///
         /// This must come from `text`.
-        pub(super) phonemes: ArrayVec<(OptionalConsonant, NonPauBaseVowel), 1>,
+        phonemes: ArrayVec<(OptionalConsonant, NonPauBaseVowel), 1>,
     }
 
     impl OptionalLyric {
@@ -923,7 +926,7 @@ mod tests {
         ) {
             let lyric = text.parse::<OptionalLyric>().unwrap();
             assert_eq!(text, lyric.as_ref());
-            assert_eq!(&[phonemes], lyric.phonemes.as_slice());
+            assert_eq!([phonemes], lyric.phonemes().as_slice());
 
             let note = serde_json::from_value::<Note>(serde_json::json!({
                 "key": 60,
@@ -932,7 +935,7 @@ mod tests {
             }))
             .unwrap();
             assert_eq!(text, note.lyric.as_ref());
-            assert_eq!(&[phonemes], note.lyric.phonemes.as_slice());
+            assert_eq!([phonemes], note.lyric.phonemes().as_slice());
         }
     }
 

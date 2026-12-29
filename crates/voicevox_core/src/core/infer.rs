@@ -4,7 +4,6 @@ pub(crate) mod session_set;
 
 use std::{borrow::Cow, collections::BTreeSet, fmt::Debug, sync::Arc};
 
-use derive_new::new;
 use duplicate::duplicate_item;
 use enum_map::{Enum, EnumMap};
 use ndarray::{Array, ArrayD, Dimension, ShapeError};
@@ -22,14 +21,14 @@ use super::{
 };
 
 pub(crate) trait AsyncExt: Async {
-    type Cancellable: Copy;
+    type Cancellable: Copy + Send + Sync;
     const LIGHT_INFERENCE_CANCELLABLE: Self::Cancellable;
     const DEFAULT_HEAVY_INFERENCE_CANCELLABLE: Self::Cancellable;
 
-    async fn run_session<R: InferenceRuntime>(
+    fn run_session<R: InferenceRuntime>(
         ctx: R::RunContext,
         cancellable: Self::Cancellable,
-    ) -> anyhow::Result<Vec<OutputTensor>>;
+    ) -> impl Future<Output = anyhow::Result<Vec<OutputTensor>>> + Send;
 }
 
 impl AsyncExt for SingleTasked {
@@ -63,7 +62,7 @@ pub(crate) trait InferenceRuntime: 'static {
     type Session;
 
     // 本当は`From<&'_ Self::Session>`としたいが、 rust-lang/rust#100013 が立ち塞がる
-    type RunContext: From<Arc<Self::Session>> + PushInputTensor;
+    type RunContext: From<Arc<Self::Session>> + PushInputTensor + Send;
 
     /// 名前。
     const DISPLAY_NAME: &'static str;
@@ -91,10 +90,10 @@ pub(crate) trait InferenceRuntime: 'static {
 
     fn run_blocking(ctx: Self::RunContext) -> anyhow::Result<Vec<OutputTensor>>;
 
-    async fn run_async(
+    fn run_async(
         ctx: Self::RunContext,
         cancellable: bool,
-    ) -> anyhow::Result<Vec<OutputTensor>>;
+    ) -> impl Future<Output = anyhow::Result<Vec<OutputTensor>>> + Send;
 }
 
 /// 共に扱われるべき推論操作の集合を示す。
@@ -215,7 +214,7 @@ pub(crate) trait InferenceOutputSignature:
 
 trait OutputScalar: Sized {
     const KIND: OutputScalarKind;
-    fn extract(tensor: OutputTensor) -> std::result::Result<ArrayD<Self>, ExtractError>;
+    fn extract(tensor: OutputTensor) -> Result<ArrayD<Self>, ExtractError>;
 }
 
 #[duplicate_item(
@@ -226,7 +225,7 @@ trait OutputScalar: Sized {
 impl OutputScalar for T {
     const KIND: OutputScalarKind = OutputScalarKind::Kind;
 
-    fn extract(tensor: OutputTensor) -> std::result::Result<ArrayD<Self>, ExtractError> {
+    fn extract(tensor: OutputTensor) -> Result<ArrayD<Self>, ExtractError> {
         match tensor {
             OutputTensor::Kind(tensor) => Ok(tensor),
             _ => Err(ExtractError::Datatype),
@@ -272,10 +271,21 @@ impl<D: PartialEq> ParamInfo<D> {
     }
 }
 
-#[derive(new, Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) struct InferenceSessionOptions {
-    pub(crate) cpu_num_threads: u16,
-    pub(crate) device: DeviceSpec,
+    cpu_num_threads: u16,
+    device: DeviceSpec,
+}
+
+// Rust 1.99.0以降のClippyだと、`derive_new::new`でも`derive_more::Constructor`でも
+// `clippy::redundant_field_names`に引っ掛かる（cf. JelteF/derive_more#574）。
+impl InferenceSessionOptions {
+    pub(crate) fn new(cpu_num_threads: u16, device: DeviceSpec) -> Self {
+        Self {
+            cpu_num_threads,
+            device,
+        }
+    }
 }
 
 // TODO: `ShapeError`を直接扱い、データ型違いはパニックにすべきでは？

@@ -1,21 +1,19 @@
 use std::{
-    env,
     ffi::{CStr, CString},
+    io::Cursor,
     mem::{self, MaybeUninit},
     slice,
     sync::LazyLock,
 };
 
 use assert_cmd::assert::AssertResult;
-use const_format::concatcp;
 use libloading::Library;
 use serde::{Deserialize, Serialize};
 use test_util::{
     OPEN_JTALK_DIC_DIR,
-    c_api::{
-        self, CApi, VoicevoxInitializeOptions, VoicevoxLoadOnnxruntimeOptions, VoicevoxResultCode,
-    },
+    c_api::{self, CApi, VOICEVOX_FRAME_RATE, VoicevoxInitializeOptions, VoicevoxResultCode},
 };
+use waveadapter::header::{FmtChunk, WavParams};
 
 use crate::{
     assert_cdylib::{self, Utf8Output, case},
@@ -48,32 +46,7 @@ impl assert_cdylib::TestCase for TestCase {
             unsafe { model.assume_init() }
         };
 
-        let onnxruntime = {
-            let mut onnxruntime = MaybeUninit::uninit();
-            assert_ok(unsafe {
-                // SAFETY:
-                // - A `CStr` is a valid string.
-                // - `onnxruntime` is valid for writes.
-                lib.voicevox_onnxruntime_load_once(
-                    VoicevoxLoadOnnxruntimeOptions {
-                        filename: CStr::from_bytes_with_nul(
-                            concatcp!(
-                                env::consts::DLL_PREFIX,
-                                "onnxruntime",
-                                env::consts::DLL_SUFFIX,
-                                '\0'
-                            )
-                            .as_ref(),
-                        )
-                        .expect("this ends with nul")
-                        .as_ptr(),
-                    },
-                    onnxruntime.as_mut_ptr(),
-                )
-            });
-            // SAFETY: `voicevox_onnxruntime_load_once` initializes `onnxruntime` if succeeded.
-            unsafe { onnxruntime.assume_init() }
-        };
+        let onnxruntime = super::load_onnxruntime(&lib);
 
         let openjtalk = {
             let mut openjtalk = MaybeUninit::uninit();
@@ -276,18 +249,40 @@ impl assert_cdylib::TestCase for TestCase {
         };
 
         {
+            assert_eq!(24000, frame_audio_query.output_sampling_rate);
+            assert!(!frame_audio_query.output_stereo);
+
             // SAFETY: `voicevox_synthesizer_frame_synthesis` outputs a valid slice.
             let wav = unsafe { slice::from_raw_parts(wav, wav_length) };
 
-            assert!(wav.starts_with(b"RIFF"));
+            let wav_params = waveadapter::header::read_wav_header(Cursor::new(wav))?;
+
             std::assert_eq!(
-                NUM_TOTAL_FRAMES
-                    * 256
-                    * mem::size_of::<u16>()
-                    * (1 + usize::from(frame_audio_query.output_stereo)),
-                u32::from_le_bytes(*wav[4..].first_chunk().unwrap()) as usize - 36,
+                WavParams {
+                    fmt: FmtChunk {
+                        format_code: 1,
+                        channels: 1,
+                        sample_rate: 24000,
+                        byte_rate: (24000 * mem::size_of::<i16>()) as _,
+                        block_align: mem::align_of::<i16>() as _,
+                        bits_per_sample: i16::BITS as _,
+                        extension: None,
+                    },
+                    fact: None,
+                    ds64_sample_count: None,
+                    data_offset: 44,
+                    data_length: (NUM_TOTAL_FRAMES
+                        * (24000. / VOICEVOX_FRAME_RATE) as usize
+                        * mem::size_of::<i16>()) as _,
+                    chunks_before: vec![],
+                    chunks_after: vec![],
+                },
+                wav_params,
             );
-            std::assert_eq!(*b"WAVEfmt ", wav[8..16]);
+            std::assert_eq!(
+                wav_params.data_offset + wav_params.data_length,
+                wav.len() as u64,
+            );
         }
 
         // SAFETY: These functions have no safety requirements.
@@ -296,10 +291,10 @@ impl assert_cdylib::TestCase for TestCase {
         unsafe { lib.voicevox_synthesizer_delete(synthesizer) };
 
         // SAFETY: These data are valid, and are no longer used.
-        unsafe { lib.voicevox_json_free(frame_audio_query_json) };
-        unsafe { lib.voicevox_json_free(f0s) };
-        unsafe { lib.voicevox_json_free(volumes) };
-        unsafe { lib.voicevox_wav_free(wav) };
+        unsafe { lib.voicevox_string_free(frame_audio_query_json) };
+        unsafe { lib.voicevox_string_free(f0s) };
+        unsafe { lib.voicevox_string_free(volumes) };
+        unsafe { lib.voicevox_bytes_free(wav) };
 
         return Ok(());
 
@@ -313,6 +308,7 @@ impl assert_cdylib::TestCase for TestCase {
             f0: Vec<serde_json::Value>,
             volume: Vec<serde_json::Value>,
             phonemes: Vec<FramePhoneme>,
+            output_sampling_rate: u32,
             output_stereo: bool,
         }
 
@@ -327,7 +323,7 @@ impl assert_cdylib::TestCase for TestCase {
     fn assert_output(&self, output: Utf8Output) -> AssertResult {
         output
             .mask_timestamps()
-            .mask_onnxruntime_filename()
+            .mask_unix_onnxruntime_filename()
             .mask_windows_video_cards()
             .assert()
             .try_success()?

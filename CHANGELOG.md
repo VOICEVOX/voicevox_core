@@ -5,28 +5,6 @@
 ## [Unreleased]
 
 <!--
-### ストリーミングAPI
-
-- split decoder into spectrogram and vocoder without changing API ([#851])
-- ストリーミングモードのdecodeを実装（precompute_renderとrender） ([#854])
-- fix: Python APIとexample/python/run.pyの型付けを直す ([#864])
-- fix compat breaking: revive workaround padding in decode() ([#867])
-- feat!: `render`の引数の範囲指定部分を各言語の慣習に合わせる ([#879])
-- feat!: decode.onnxを復活させる ([#918])
-- [#1319]
-- [#1363]
-- [#1364]
-- [#1376]
-
-[#854]: https://github.com/VOICEVOX/voicevox_core/pull/854
-[#864]: https://github.com/VOICEVOX/voicevox_core/pull/864
-[#867]: https://github.com/VOICEVOX/voicevox_core/pull/867
-[#879]: https://github.com/VOICEVOX/voicevox_core/pull/879
-[#1319]: https://github.com/VOICEVOX/voicevox_core/pull/1319
-[#1363]: https://github.com/VOICEVOX/voicevox_core/pull/1363
-[#1364]: https://github.com/VOICEVOX/voicevox_core/pull/1364
-[#1376]: https://github.com/VOICEVOX/voicevox_core/pull/1376
-
 ### もし`TextAnalyzer`機能を充実させた場合
 
 - TextAnalyzer traitにstring->AccentPhraseModel[]を移動 ([#740] by [@eyr1n])。
@@ -37,22 +15,129 @@
 [#750]: https://github.com/VOICEVOX/voicevox_core/pull/750
 
 [@phenylshima]: https://github.com/phenylshima
+
+### ソング
+
+- ([#1517])。
+
+[#1517]: https://github.com/VOICEVOX/voicevox_core/pull/1517
 -->
 
 ### Added
 
-- `Synthesizer::load_voice_model`にオプション`on_existing`が追加されます ([#1331], [#1337])。
-- \[Rust\] APIドキュメントが改善されます ([#1343], [#1381])。
-    - トップページのコード例で`tracing_subscriber::fmt().init();`が行われるようになります。
-    - \[Linux\] muslターゲットでは`load-onnxruntime`が事実上利用不可であることが明記されます。
-- \[C\] \[macOS\] :tada: macOS向けのXCFrameworkがvoicevox\_core-xcframework-cpu-{バージョン}.zipという名前でリリースされるようになります ([#1056] helped by [@nekomimimi], [#1114], [#1362])。
-- \[C,ダウンローダー\] \[macOS\] リリースがコード署名されるようになります ([#1326])。
-- \[ダウンローダー\] `--os`オプションで`android`と`ios`を指定できるようになります。ただしiOSの`c-api`をダウンロードすることはできません ([#1313])。
-- \[ダウンローダー\] 環境変数`VV_DOWNLOADER_C_API_ALLOW_DRAFT`を設定することで、`c-api`のdraft releaseを`--c-api-version`で指定できるようになります。主な用途はこのvoicevox\_coreリポジトリでの内部利用です ([#1315])。
+- 正式なリサンプリング機能が備わります。正しいWAVフォーマットを出力できる範囲内で、`AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に任意の値が設定できるようになります ([#1511])。
+    - 既知の問題（[#1512]）ではありますが、`output_sampling_rate`に極端に大きな値を設定するとオーバーフローにより正しくないWAVが出力されます。エンドユーザーに`output_sampling_rate`を設定させる場合はご留意ください。
+    - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出るようになります。本バージョン時点ではリサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
 
 ### Changed
 
+- \[Rust\] 依存ライブラリが変化します ([#1511])。
+    - \[normal\] \[追加\] `rubato@5`: `^5.1.1` (`default-features = false`)
+
+## [0.17.2] - 2026-12-24 (+09:00)
+
+主な変更点とその解説については、[GitHub Releaseの本文](https://github.com/VOICEVOX/voicevox_core/releases/tag/0.17.2)をご覧ください。
+
+### Added
+
+- 新形式（`vvm_format_version=3`）のVVMが読み込めるようになります。ただし本バージョン時点では、読み込んだ後に実際に使うことはできません。使おうとすると"currently for VOICEVOX ENGINE's internal use only"というメッセージと共にプロセスが異常終了します ([#1499])。
+- \[Java\] `Synthesizer::streamingSynthesis`と`SynthesisStream`が追加されます ([#1480] by [@nemonowa], [#1505])。
+
+### Changed
+
+- `Synthesizer::unload_voice_model`と`OnExistingVoiceModelId::Reload`のドキュメンテーションが書き直され、役割が明確になります ([#1505])。
+    - 対象の音声モデルを使った処理が実行中であるか、対象の音声モデルを使った`SynthesisStream`が存在する間はメモリが解放されないことが明記されます。それに伴い`ModelNotFound`エラーの文面も少し変わります。
+- 不正なVVMを`open`したときのメッセージが少しだけ変化します ([#1489])。
+- \[Rust\] 依存ライブラリが変化します ([#1489], [#1504], [#1505], [#1499], [#1518], [#1520])。
+    - \[normal\] \[削除\] `derive-getters@0.2`
+    - \[normal\] \[削除\] `educe@0.4`
+    - \[normal\] \[削除\] `fs-err@2`
+    - \[normal\] \[削除\] `git+https://github.com/pykeio/ort.git?rev=94417081c47f47f5a7d6a92ce94bb38fda10019f#ort@2.0.0-rc.12`
+    - \[normal\] \[追加\] `bytemuck@1`の`extern_crate_alloc`フィーチャ
+    - \[normal\] \[追加\] `educe@0.8`: `^0.8.2`
+    - \[normal\] \[追加\] `ort@2.0.0-rc.13`（crates.io版。`cuda`と`directml`フィーチャも有効化）
+    - \[normal\] \[変更\] `const_format@0.2`: `load-onnxruntime`フィーチャが有効な場合に限定
+    - \[normal\] \[変更\] `quote@1`: `^1.0.37` → `^1.0.47`
+    - \[normal,build\] \[追加\] `num-integer@0.1`: `^0.1.45`
+    - \[normal,build\] \[追加\] `rand@0.10`: `^0.10.5` (`default-features = false`)
+    - \[normal,build\] \[追加\] `rand_chacha@0.10`: `^0.10.0`
+    - \[normal,build\] \[追加\] `rand_core@0.10`: `^0.10.1` (`default-features = false`)
+    - \[normal,build\] \[追加\] `rand_distr@0.6`: `^0.6.0` (`features = ["std_math"]`)
+    - \[build\] \[追加\] `ndarray@0.17`: `^0.17.2`
+    - \[build\] \[変更\] `relative-path@2`: `buildtime-download-onnxruntime`フィーチャが有効な場合に限定
+- \[Rust,Python\] `SynthesisStream`が元の`Synthesizer`の参照を丸ごと持たなくなります。Rust APIではシグネチャを保つために引き続きライフタイムパラメータを持ちますが、`into_static`というメソッドで`'static`にできます。これにより、`SynthesisStream`がまだ空ではない間に以下のことが可能になります ([#1505])。
+    - 対象の音声モデルに対して`unload_voice_model`を行った後に、`SynthesisStream`での音声合成を続ける。以前は`StyleNotFound`エラーになっていました。
+    - `Synthesizer`をデストラクト/クローズする。以前はRust APIの場合不可能で、Python APIの場合デッドロックを引き起こしていました。
+- \[C,Python,Java,ダウンローダー\] \[macOS,iOS\] リリースされるバイナリがすべて、`macos-15`および`macos-15-intel`のデフォルトのXcodeでビルドされるようになります。動作対象環境は変わらないはずです ([#1491])。
+
+### Fixed
+
+- `Synthesizer`が並行に動作する仕組みが変わるため、音声合成中に`unload_voice_model`を実行したときにTOCTOUでパニックするといった問題が解消されます ([#1505])。
+- `StyleNotFound`エラーの文面が改善され、以下の場合が区別されるようになります ([#1505], [#1499])。
+    - IDに対するスタイル自体が存在しない場合。
+    - IDに対するスタイルは存在するものの必要な機能が不足している場合。このとき表示される機能の名称は仮のもので、将来的に変わる可能性があります。
+- 長さ`0`フレームの`FrameAudioQuery`で`frame_synthesis`を行ったときに、指定された`style_id`が`singing_teacher`のものだと誤って期待される問題が解消されます。これまでは長さゼロの音声が返るべきところ`StyleNotFound`エラーが発生したり、逆に誤って`singing_teacher`のスタイルを指定したときに正常に長さゼロの音声が返ってしまっていました ([#1505])。
+- `pause_mora`に`consonant`を意図的に設定したときに、`replace_phoneme_length`および`replace_mora_pitch`がパニックする問題が解消されます ([#1508])。
+- 正しく作られていないVVMから異常な長さの音声が出力されようとするとき、代わりに`RunModel`エラーを返されるようになります ([#1499])。
+- \[Rust\] Cargo 1.100.0以降において、環境変数`VVCORE_BUILD_DOWNLOAD_AND_COPY_ORT`を`1`に設定して`buildtime-download-onnxruntime`フィーチャを有効化するとビルドスクリプトが失敗する問題が解消されます ([#1518])。
+- \[Rust,Python\] `StyleType::Talk`のスタイルを除いて`cancellable`の指定が無視される問題が解消されます ([#1516])。
+
+## [0.17.1] - 2026-10-23 (+09:00)
+
+主な変更点とその解説については、[GitHub Releaseの本文](https://github.com/VOICEVOX/voicevox_core/releases/tag/0.17.1)をご覧ください。
+
+### Added
+
+- ストリーミングトーク機能が追加されます ([#851], [#854], [#864], [#867], [#879], [#918], [#972], [#1319], [#1363], [#1371], [#1376], [#1400], [#1401], [#1419], [#1418], [#1420], [#1421], [#1423], [#1422], [#1426], [#1430], [#1431], [#1437], [#1432], [#1439], [#1441], [#1443], [#1444], [#1442], [#1446], [#1433], [#1448], [#1452], [#1453], [#1451], [#1457], [#1461], [#1462], [#1460], [#1463], [#1466], [#1468], [#1450], [#1472], [#1470], [#1473], [#1471], [#1477], [#1478])。
+- 定数`FRAME_RATE=93.75`が追加されます。C APIではマクロと関数の両方で提供されます ([#1453])。
+- `AudioQuery::frame_length`が追加されます ([#1448])。
+- \[C\] `voicevox_json_free`の代わりに<code>voicevox\_**string**\_free</code>が、`voicevox_wav_free`の代わりに<code>voicevox\_**bytes**\_free</code>が追加されます ([#1441])。
+
+### Changed
+
+- \[Rust\] 依存ライブラリが変化します ([#1439], [#1462], [#1470])。
+    - \[追加\] `futures-core@0.3`: `^0.3.31`
+    - \[追加\] `rustversion@1`: `^1.0.22`
+    - \[追加\] `sync_wrapper@1`: `^1.0.2`
+
+### Deprecated
+
+- \[C\] `voicevox_json_free`と`voicevox_wav_free`は非推奨になります。代わりに`voicevox_string_free`と`voicevox_bytes_free`をご利用ください ([#1441])。
+
+### Fixed
+
+- \[C,Python,Java,ダウンローダー\] \[macOS\] ダウンローダーを含め、リリースされるバイナリがビルドされるときに`MACOSX_DEPLOYMENT_TARGET`が適切に設定されるようになります。従来は一部の依存ライブラリだけ`xcrun --show-sdk-version`の値でビルドされてしまっていたため、古いmacOSでダウンローダーや`OpenJtalk`が動かない可能性がありました ([#1438])。
+- \[Python\] `VoiceModelFile.open`が送出する`InvalidModelFormatError`が、`voicevox_core`モジュールにて適切に公開されます ([#1429])。
+
+## [0.17.0] - 2026-08-14 (+09:00)
+
+主な変更点とその解説については、[GitHub Releaseの本文](https://github.com/VOICEVOX/voicevox_core/releases/tag/0.17.0)をご覧ください。
+
+### Added
+
+- :tada: 新形式（`vvm_format_version=2`）のVVMが読み込めるようになり、`StyleType`に`StreamingTalk`が追加されます ([#1363], [#1371], [#1400], [#1401])。
+- `Synthesizer::load_voice_model`にオプション`on_existing`が追加されます ([#1331], [#1337])。
+- ONNX Runtimeのサポート範囲が1.29まで拡大されます（ただし現時点でリリースされている最新のVOICEVOX ONNX Runtimeは1.23.2です） ([#1402], [#1404])。
+- \[Rust\] APIドキュメントが改善されます ([#1343], [#1381])。
+    - トップページのコード例で`tracing_subscriber::fmt().init();`が行われるようになります。
+    - \[Linux\] muslターゲットでは`load-onnxruntime`が事実上利用不可であることが明記されます。
+- \[C\] \[macOS\] :tada: リリースされるXCFrameworkにmacOS用の内容が入るようになります ([#1056] helped by [@nekomimimi], [#1114], [#1362], [#1399])。
+- \[Python\] `UserDictWord.priority`に負の値や大きな値を入れようとしたときのエラーメッセージが改善されます ([#1408])。
+- \[C,ダウンローダー\] \[macOS\] リリースがコード署名されるようになります ([#1326])。
+- \[ダウンローダー\] `--os`オプションで`android`と`ios`を指定できるようになります。ただしiOSの`c-api`をダウンロードすることはできません ([#1313])。
+- \[ダウンローダー\] 環境変数`VV_DOWNLOADER_C_API_ALLOW_DRAFT`を設定することで、`c-api`のdraft releaseを`--c-api-version`で指定できるようになります。主な用途はこのvoicevox\_coreリポジトリでの内部利用です ([#1315])。
+- \[ダウンローダー\] `models`にてバージョン0.17.*のダウンロードがサポートされるようになります ([#1409])。
+
+### Changed
+
+- \[BREAKING\] ONNX Runtimeの推奨バージョンが1.23.2になり、`Onnxruntime::load_once`がデフォルトで読みに行く動的ライブラリも1.23.2のものになります ([#1402], [#1404])。
+- \[BREAKING\] `Onnxruntime`の関連定数で示されるONNX Runtimeのバージョンが、最小要求バージョンと推奨バージョンと最大サポートバージョンの３つに分けられます ([#1402], [#1404])。
+    - それぞれ1.17、1.23.2、1.29となります。
+    - 既存の関連定数４つは`LIB_RECOMMENDED_…`という形に改名されます。
+- \[BREAKING\] `AudioQuery`/`AccentPhrase`/`Mora`の警告が、`output_sampling_rate`のものを除きエラーになります。また入力するテキストにより`AccentPhrase`作成時点でエラーになるケースがあります。Rust APIにおいては、制約が強くなる形で各フィールドの型が変わります ([#1384])。
+- \[Windows,Linux\] CUDA利用時における[`cudnn_conv_algo_search`](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html#cudnn_conv_algo_search)の値が`DEFAULT`から`HEURISTIC`に変わります。これにより、新しいONNX RuntimeのCUDAでも[それなりの動作速度を保ちます](https://github.com/VOICEVOX/voicevox_core/issues/1391#issuecomment-5121934874) ([#1392])。
 - \[Rust\] \[BREAKING\] `Synthesizer::load_voice_model`がビルダースタイルになります ([#1331])。
+- \[Rust\] \[BREAKING\] `UserDictWordPriority`型が追加され、`UserDictWord`はそれを使うようになります ([#1408])。
 - \[Rust\] \[BREAKING\] MSRVが1.89.0になります ([#1323])。
 - \[Rust\] \[BREAKING\] `load-onnxruntime`フィーチャと`link-onnxruntime`フィーチャの両方において、ビルド時のダウンロードおよびリンカーフラグの設定が[pykeio/ort](https://github.com/pykeio/ort)由来の処理に依存しなくなります。それにより、ビルド時の挙動が以下の点で変わります。なお以下で言及する"ONNX Runtime"はVOICEVOX ONNX Runtimeとは異なることに注意してください [#1278]。
     - ビルド時のONNX Runtimeのダウンロードおよび[ターゲットディレクトリ](https://doc.rust-lang.org/cargo/reference/config.html#buildtarget-dir)への配置が、デフォルトでは行われなくなります。新しく追加される`buildtime-download-onnxruntime`フィーチャを有効化**した上で**環境変数`VVCORE_BUILD_DOWNLOAD_AND_COPY_ORT`を`1`にすることで、これまで通りダウンロードおよびターゲットディレクトリへの配置が行われます。
@@ -64,14 +149,21 @@
     - 以前まで使えていた、pykeio/ortに作用する環境変数が使えなくなります。
     - 以前までは`voicevox-ort/{cuda,directml}`フィーチャによりEP付きのONNX Runtimeがダウンロードできていましたが、今後はできなくなります。
 - \[Rust\] `Onnxruntime`型のメモリアドレスの所在が`voicevox_core`側になります ([#1278])。
-- \[Rust\] 依存ライブラリが変化します ([#1278])。
+- \[Rust\] 依存ライブラリが変化します ([#1278], [#1408])。
     - \[削除\]: `ndarray@0.16`
     - \[削除\]: `git+https://github.com/VOICEVOX/ort.git?rev=6d69dbd1ddfae713081d844c456be5b8d097e17e#voicevox-ort@2.0.0-rc.10`
     - \[追加\]: `ndarray@0.17`
+    - \[追加\]: `num-bigint@0.4`
     - \[追加\]: `git+https://github.com/pykeio/ort.git?rev=94417081c47f47f5a7d6a92ce94bb38fda10019f#ort@2.0.0-rc.12`
     - \[変更\]: `indexmap@2`: `^2.6.0` → `^2.13.0`
+    - \[変更\]: `num-traits@0.2`: `^0.2.15` → `^0.2.19`
+- \[C\] \[iOS\] リリースされるXCFrameworkのファイル名がvoicevox\_core-xcframework-{バージョン}.zipという形になります ([#1399])。
 - \[C\] \[BREAKING\] `voicevox_synthesizer_load_voice_model`に引数`VoicevoxLoadVoiceModelOptions options`が追加されます ([#1337])。
+- \[C\] \[BREAKING\] `VoicevoxUserDictWord.priority`が`uint32_t`から`uint8_t`になります ([#1408])。
+- \[C\] \[BREAKING\] <code>VOICEVOX\_RESULT\_INVALID\_MODEL\_**HEADER**\_ERROR</code>は<code>VOICEVOX\_RESULT\_INVALID\_MODEL\_**FORMAT**\_ERROR</code>に改名されます ([#1411])。
 - \[Java\] \[BREAKING\] `Synthesizer#load_voice_model`がビルダースタイルになります ([#1337])。
+- \[Java\] \[BREAKING\] クラスがすべて`final`になります([#1412])。
+- \[ダウンローダー\] \[BREAKING\] `c-api`、`onnxruntime`、`additional-libraries`のバージョン指定方法が`models`のものと同じになります。バージョンの指定すべてはSemVerになります。デフォルトで選ばれるものも`latest`ではなく、ある一定のバージョン範囲内の最新のものになります。ONNX RuntimeとVOICEVOX ONNX Runtimeの切り替えは`--onnxruntime-type`で行えます ([#1406])。
 
 ### Fixed
 
@@ -1104,7 +1196,10 @@ Windows版ダウンローダーのビルドに失敗しています。
 
 - \[Python\] モジュールに`__all__`が適切に設定されます ([#415])。
 
-[Unreleased]: https://github.com/VOICEVOX/voicevox_core/compare/0.16.4...HEAD
+[Unreleased]: https://github.com/VOICEVOX/voicevox_core/compare/0.17.2...HEAD
+[0.17.2]: https://github.com/VOICEVOX/voicevox_core/compare/0.17.1...0.17.2
+[0.17.1]: https://github.com/VOICEVOX/voicevox_core/compare/0.17.0...0.17.1
+[0.17.0]: https://github.com/VOICEVOX/voicevox_core/compare/0.16.4...0.17.0
 [0.16.4]: https://github.com/VOICEVOX/voicevox_core/compare/0.16.3...0.16.4
 [0.16.3]: https://github.com/VOICEVOX/voicevox_core/compare/0.16.2...0.16.3
 [0.16.2]: https://github.com/VOICEVOX/voicevox_core/compare/0.16.1...0.16.2
@@ -1308,13 +1403,17 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#849]: https://github.com/VOICEVOX/voicevox_core/pull/849
 [#850]: https://github.com/VOICEVOX/voicevox_core/pull/850
 [#851]: https://github.com/VOICEVOX/voicevox_core/pull/851
+[#854]: https://github.com/VOICEVOX/voicevox_core/pull/854
 [#856]: https://github.com/VOICEVOX/voicevox_core/pull/856
 [#860]: https://github.com/VOICEVOX/voicevox_core/pull/860
 [#861]: https://github.com/VOICEVOX/voicevox_core/pull/861
 [#862]: https://github.com/VOICEVOX/voicevox_core/pull/862
 [#863]: https://github.com/VOICEVOX/voicevox_core/pull/863
+[#864]: https://github.com/VOICEVOX/voicevox_core/pull/864
+[#867]: https://github.com/VOICEVOX/voicevox_core/pull/867
 [#868]: https://github.com/VOICEVOX/voicevox_core/pull/868
 [#876]: https://github.com/VOICEVOX/voicevox_core/pull/876
+[#879]: https://github.com/VOICEVOX/voicevox_core/pull/879
 [#881]: https://github.com/VOICEVOX/voicevox_core/pull/881
 [#882]: https://github.com/VOICEVOX/voicevox_core/pull/882
 [#884]: https://github.com/VOICEVOX/voicevox_core/pull/884
@@ -1368,6 +1467,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#965]: https://github.com/VOICEVOX/voicevox_core/pull/965
 [#967]: https://github.com/VOICEVOX/voicevox_core/pull/967
 [#969]: https://github.com/VOICEVOX/voicevox_core/pull/969
+[#972]: https://github.com/VOICEVOX/voicevox_core/pull/972
 [#973]: https://github.com/VOICEVOX/voicevox_core/pull/973
 [#974]: https://github.com/VOICEVOX/voicevox_core/pull/974
 [#976]: https://github.com/VOICEVOX/voicevox_core/pull/976
@@ -1510,6 +1610,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1304]: https://github.com/VOICEVOX/voicevox_core/pull/1304
 [#1313]: https://github.com/VOICEVOX/voicevox_core/pull/1313
 [#1315]: https://github.com/VOICEVOX/voicevox_core/pull/1315
+[#1319]: https://github.com/VOICEVOX/voicevox_core/pull/1319
 [#1323]: https://github.com/VOICEVOX/voicevox_core/pull/1323
 [#1326]: https://github.com/VOICEVOX/voicevox_core/pull/1326
 [#1331]: https://github.com/VOICEVOX/voicevox_core/pull/1331
@@ -1519,9 +1620,74 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1350]: https://github.com/VOICEVOX/voicevox_core/pull/1350
 [#1359]: https://github.com/VOICEVOX/voicevox_core/pull/1359
 [#1362]: https://github.com/VOICEVOX/voicevox_core/pull/1362
+[#1363]: https://github.com/VOICEVOX/voicevox_core/pull/1363
+[#1371]: https://github.com/VOICEVOX/voicevox_core/pull/1371
+[#1376]: https://github.com/VOICEVOX/voicevox_core/pull/1376
 [#1381]: https://github.com/VOICEVOX/voicevox_core/pull/1381
+[#1384]: https://github.com/VOICEVOX/voicevox_core/pull/1384
 [#1385]: https://github.com/VOICEVOX/voicevox_core/pull/1385
+[#1392]: https://github.com/VOICEVOX/voicevox_core/pull/1392
 [#1394]: https://github.com/VOICEVOX/voicevox_core/pull/1394
+[#1399]: https://github.com/VOICEVOX/voicevox_core/pull/1399
+[#1400]: https://github.com/VOICEVOX/voicevox_core/pull/1400
+[#1401]: https://github.com/VOICEVOX/voicevox_core/pull/1401
+[#1402]: https://github.com/VOICEVOX/voicevox_core/pull/1402
+[#1404]: https://github.com/VOICEVOX/voicevox_core/pull/1404
+[#1406]: https://github.com/VOICEVOX/voicevox_core/pull/1406
+[#1408]: https://github.com/VOICEVOX/voicevox_core/pull/1408
+[#1409]: https://github.com/VOICEVOX/voicevox_core/pull/1409
+[#1411]: https://github.com/VOICEVOX/voicevox_core/pull/1411
+[#1412]: https://github.com/VOICEVOX/voicevox_core/pull/1412
+[#1418]: https://github.com/VOICEVOX/voicevox_core/pull/1418
+[#1419]: https://github.com/VOICEVOX/voicevox_core/pull/1419
+[#1420]: https://github.com/VOICEVOX/voicevox_core/pull/1420
+[#1421]: https://github.com/VOICEVOX/voicevox_core/pull/1421
+[#1422]: https://github.com/VOICEVOX/voicevox_core/pull/1422
+[#1423]: https://github.com/VOICEVOX/voicevox_core/pull/1423
+[#1426]: https://github.com/VOICEVOX/voicevox_core/pull/1426
+[#1429]: https://github.com/VOICEVOX/voicevox_core/pull/1429
+[#1430]: https://github.com/VOICEVOX/voicevox_core/pull/1430
+[#1431]: https://github.com/VOICEVOX/voicevox_core/pull/1431
+[#1432]: https://github.com/VOICEVOX/voicevox_core/pull/1432
+[#1433]: https://github.com/VOICEVOX/voicevox_core/pull/1433
+[#1437]: https://github.com/VOICEVOX/voicevox_core/pull/1437
+[#1438]: https://github.com/VOICEVOX/voicevox_core/pull/1438
+[#1439]: https://github.com/VOICEVOX/voicevox_core/pull/1439
+[#1441]: https://github.com/VOICEVOX/voicevox_core/pull/1441
+[#1442]: https://github.com/VOICEVOX/voicevox_core/pull/1442
+[#1443]: https://github.com/VOICEVOX/voicevox_core/pull/1443
+[#1444]: https://github.com/VOICEVOX/voicevox_core/pull/1444
+[#1446]: https://github.com/VOICEVOX/voicevox_core/pull/1446
+[#1448]: https://github.com/VOICEVOX/voicevox_core/pull/1448
+[#1450]: https://github.com/VOICEVOX/voicevox_core/pull/1450
+[#1451]: https://github.com/VOICEVOX/voicevox_core/pull/1451
+[#1452]: https://github.com/VOICEVOX/voicevox_core/pull/1452
+[#1453]: https://github.com/VOICEVOX/voicevox_core/pull/1453
+[#1457]: https://github.com/VOICEVOX/voicevox_core/pull/1457
+[#1460]: https://github.com/VOICEVOX/voicevox_core/pull/1460
+[#1461]: https://github.com/VOICEVOX/voicevox_core/pull/1461
+[#1462]: https://github.com/VOICEVOX/voicevox_core/pull/1462
+[#1463]: https://github.com/VOICEVOX/voicevox_core/pull/1463
+[#1466]: https://github.com/VOICEVOX/voicevox_core/pull/1466
+[#1468]: https://github.com/VOICEVOX/voicevox_core/pull/1468
+[#1470]: https://github.com/VOICEVOX/voicevox_core/pull/1470
+[#1471]: https://github.com/VOICEVOX/voicevox_core/pull/1471
+[#1472]: https://github.com/VOICEVOX/voicevox_core/pull/1472
+[#1473]: https://github.com/VOICEVOX/voicevox_core/pull/1473
+[#1477]: https://github.com/VOICEVOX/voicevox_core/pull/1477
+[#1478]: https://github.com/VOICEVOX/voicevox_core/pull/1478
+[#1480]: https://github.com/VOICEVOX/voicevox_core/pull/1480
+[#1489]: https://github.com/VOICEVOX/voicevox_core/pull/1489
+[#1491]: https://github.com/VOICEVOX/voicevox_core/pull/1491
+[#1499]: https://github.com/VOICEVOX/voicevox_core/pull/1499
+[#1504]: https://github.com/VOICEVOX/voicevox_core/pull/1504
+[#1505]: https://github.com/VOICEVOX/voicevox_core/pull/1505
+[#1508]: https://github.com/VOICEVOX/voicevox_core/pull/1508
+[#1511]: https://github.com/VOICEVOX/voicevox_core/pull/1511
+[#1512]: https://github.com/VOICEVOX/voicevox_core/issues/1512
+[#1516]: https://github.com/VOICEVOX/voicevox_core/pull/1516
+[#1518]: https://github.com/VOICEVOX/voicevox_core/pull/1518
+[#1520]: https://github.com/VOICEVOX/voicevox_core/pull/1520
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 
@@ -1551,6 +1717,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [@misogihagi]: https://github.com/misogihagi
 [@nanae772]: https://github.com/nanae772
 [@nekomimimi]: https://github.com/nekomimimi
+[@nemonowa]: https://github.com/nemonowa
 [@osakanataro]: https://github.com/osakanataro
 [@Sanzentyo]: https://github.com/Sanzentyo
 [@sh1ma]: https://github.com/sh1ma

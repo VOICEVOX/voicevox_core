@@ -12,7 +12,6 @@ on:
       - crates/voicevox_core*/**
       - crates/xtask/**
       - docs/ghpages/**
-      - onnxruntime-version.txt
       - rust-toolchain
 defaults:
   run:
@@ -21,34 +20,22 @@ jobs:
   generate_api_document:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
       - name: Set up Rust
         uses: ./.github/actions/rust-toolchain-from-file
-      - name: Extract the Rust version used on Docs.rs
-        id: docsrs-rust-version
-        run: |
-          page=$(curl -f --retry 3 --retry-delay 5 https://docs.rs/about/builds)
-          date=$(
-            sed -n \
-              's:^.*<code>rustc 1\.[0-9]\+\.[0-9]\+-nightly ([0-9a-f]\{9\} \([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\))</code>.*$:\1:p' \
-              <<< "$page"
-          )
-          echo "rust-toolchain=nightly-$date" >> "$GITHUB_OUTPUT"
       - name: Set up nightly Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ steps.docsrs-rust-version.outputs.rust-toolchain }}
+        uses: dtolnay/rust-toolchain@nightly
       - name: Set up Python
-        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.10"
       - name: Setup Java
-        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           java-version: "11"
-          distribution: "adopt"
+          distribution: "temurin"
       - name: Install cargo-docs-rs
         uses: dtolnay/install@cargo-docs-rs
       - name: Create a venv
@@ -65,7 +52,7 @@ jobs:
         run: cp docs/ghpages/apis/index.html public/apis/
       - name: Generate rustdoc
         run: |
-          cargo +${{ steps.docsrs-rust-version.outputs.rust-toolchain }} docs-rs -p voicevox_core
+          cargo +nightly docs-rs -p voicevox_core
           mv target/x86_64-unknown-linux-gnu/doc public/apis/rust_api
       - name: cp crates/voicevox_core_c_api/include/voicevox_core.h
         run: cp crates/voicevox_core_c_api/include/voicevox_core.h docs/ghpages/apis/c_api/doxygen/
@@ -82,8 +69,8 @@ jobs:
           (cd crates/voicevox_core_java_api && ./gradlew javadoc)
           mkdir -p public/apis/java_api
           cp -r crates/voicevox_core_java_api/lib/build/docs/javadoc/* public/apis/java_api
-      - name: Uplaod api document
-        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+      - name: Upload api document
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         if: ${{ github.ref_name == 'main' }}
         with:
           path: public
@@ -101,4 +88,4 @@ jobs:
     steps:
       - name: Deploy to GitHub pages
         id: api
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -1,22 +1,14 @@
 //! `voicevox_synthesizer_delete`を二度呼ぶとクラッシュすることを確認する。
 
-use std::{
-    env,
-    ffi::{CStr, CString},
-    mem::MaybeUninit,
-    sync::LazyLock,
-};
+use std::{ffi::CString, mem::MaybeUninit, sync::LazyLock};
 
 use assert_cmd::assert::AssertResult;
-use const_format::concatcp;
 use indexmap::IndexSet;
 use libloading::Library;
 use serde::{Deserialize, Serialize};
 use test_util::{
     OPEN_JTALK_DIC_DIR,
-    c_api::{
-        self, CApi, VoicevoxInitializeOptions, VoicevoxLoadOnnxruntimeOptions, VoicevoxResultCode,
-    },
+    c_api::{self, CApi, VoicevoxInitializeOptions, VoicevoxResultCode},
 };
 
 use crate::{
@@ -37,32 +29,7 @@ impl assert_cdylib::TestCase for TestCase {
             CApi::from_library(lib)
         }?;
 
-        let onnxruntime = {
-            let mut onnxruntime = MaybeUninit::uninit();
-            assert_ok(unsafe {
-                // SAFETY:
-                // - A `CStr` is a valid string.
-                // - `onnxruntime` is valid for writes.
-                lib.voicevox_onnxruntime_load_once(
-                    VoicevoxLoadOnnxruntimeOptions {
-                        filename: CStr::from_bytes_with_nul(
-                            concatcp!(
-                                env::consts::DLL_PREFIX,
-                                "onnxruntime",
-                                env::consts::DLL_SUFFIX,
-                                '\0'
-                            )
-                            .as_ref(),
-                        )
-                        .expect("this ends with nul")
-                        .as_ptr(),
-                    },
-                    onnxruntime.as_mut_ptr(),
-                )
-            });
-            // SAFETY: `voicevox_onnxruntime_load_once` initializes `onnxruntime` if succeeded.
-            unsafe { onnxruntime.assume_init() }
-        };
+        let onnxruntime = super::load_onnxruntime(&lib);
 
         let openjtalk = {
             let mut openjtalk = MaybeUninit::uninit();

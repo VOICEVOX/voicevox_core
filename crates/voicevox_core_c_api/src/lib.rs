@@ -19,11 +19,14 @@ use self::helpers::{
     CApiError, ToCJson as _, UuidBytesExt as _, ValidateJson, accent_phrases_to_json,
     audio_query_model_to_json, ensure_utf8, into_result_code_with_error,
 };
-use self::object::{CApiObject as _, CApiObjectPtrExt as _};
+use self::object::{CApiObject, CApiObjectPtrExt as _};
 use self::result_code::VoicevoxResultCode;
-use self::slice_owner::U8_SLICE_OWNER;
+use self::slice_owner::{SliceElement, U8_SLICE_OWNER};
 use anstream::{AutoStream, stream::RawStream};
-use c_impls::{VoicevoxSynthesizerPtrExt as _, VoicevoxVoiceModelFilePtrExt as _};
+use c_impls::{
+    VoicevoxAudioFeaturePtrExt as _, VoicevoxSynthesizerPtrExt as _,
+    VoicevoxVoiceModelFilePtrExt as _,
+};
 use chrono::SecondsFormat;
 use colorchoice::ColorChoice;
 use educe::Educe;
@@ -33,6 +36,7 @@ use std::ffi::{CStr, CString};
 use std::fmt;
 use std::io;
 use std::mem::MaybeUninit;
+use std::num::Saturating;
 use std::os::raw::c_char;
 use std::ptr::NonNull;
 use std::sync::Once;
@@ -40,16 +44,27 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::format::Writer;
 use uuid::Uuid;
 use voicevox_core::__internal::interop::{
-    BlockingTextAnalyzerExt as _, DEFAULT_PRIORITY, DEFAULT_WORD_TYPE, ToJsonValue as _,
+    ApiNameInErrorMessages, ApiNamesInErrorMessages, BlockingTextAnalyzerExt as _,
+    DEFAULT_WORD_TYPE, ToJsonValue as _,
 };
 use voicevox_core::{
     AccentPhrase, AudioQuery, FrameAudioQuery, FramePhoneme, Mora, Note, Score, StyleId,
 };
 
-fn init_logger_once() {
+fn init_logger_once(mode: LibMode) {
     static ONCE: Once = Once::new();
 
     ONCE.call_once(|| {
+        ApiNamesInErrorMessages::set(ApiNamesInErrorMessages {
+            synthesizer_unload_voice_model: match mode {
+                LibMode::Pub => {
+                    ApiNameInErrorMessages::Some("voicevox_synthesizer_unload_voice_model")
+                }
+                #[cfg(feature = "load-onnxruntime")]
+                LibMode::CompatibleEngine => ApiNameInErrorMessages::Na,
+            },
+        });
+
         let ansi = {
             // anstyle系のクレートを利用して次の2つを行う。
             //
@@ -90,43 +105,110 @@ fn init_logger_once() {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LibMode {
+    Pub,
+    #[cfg(feature = "load-onnxruntime")]
+    CompatibleEngine,
+}
+
+macro_rules! deprecated_fn_impl {
+    ($deprecated_fn_name:literal, $imp:ident($($args:tt)*)) => {{
+        init_logger_once(LibMode::Pub);
+
+        static WARNING: std::sync::Once = std::sync::Once::new();
+        WARNING.call_once(|| {
+            tracing::warn!(
+                "'{}' is deprecated. use '{}' instead",
+                $deprecated_fn_name,
+                stringify!($imp),
+            );
+        });
+
+        $imp($($args)*)
+    }};
+}
+
+/// フレームレート。
+///
+/// 音声の秒数は`frame_length / VOICEVOX_FRAME_RATE`で表せる。
+///
+/// \note
+/// この定数は将来的に削除される可能性がある。例えば、<code><a href="../rust_api/voicevox_core/struct.StyleMeta.html">StyleMeta</a>::frame_rate</code>というフィールドに置き換えられる可能性がある。
+///
+/// \orig-impl{VOICEVOX_FRAME_RATE}
+pub const VOICEVOX_FRAME_RATE: f64 = 93.75;
+
+const _: () = assert!(VOICEVOX_FRAME_RATE == voicevox_core::FRAME_RATE);
+
 // TODO: https://github.com/mozilla/cbindgen/issues/927
 //#[cfg(feature = "load-onnxruntime")]
-//pub const VOICEVOX_ONNXRUNTIME_LIB_NAME: &CStr = ..;
+//pub const VOICEVOX_ONNXRUNTIME_LIB_RECOMMENDED_NAME: &CStr = ..;
 //#[cfg(feature = "load-onnxruntime")]
-//pub const VOICEVOX_ONNXRUNTIME_LIB_VERSION: &CStr = ..;
+//pub const VOICEVOX_ONNXRUNTIME_LIB_RECOMMENDED_VERSION: &CStr = ..;
+
+// ドキュメントでの説明を円滑にするためだけに存在。この変数自体がユーザーからアクセスしづらいことについては許容する。
+/// このライブラリにおいて、空の`uint8_t`の配列を表すポインタ。
+///
+/// このポインタが指す先は未初期化の値であり、読み書きされるべきではない。
+#[unsafe(no_mangle)]
+pub static voicevox_empty_bytes: &MaybeUninit<u8> = SliceElement::REF_FOR_EMPTY;
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
-/// ONNX Runtimeの動的ライブラリの、バージョン付きのファイル名。
+/// 必要なONNX Runtime 1.xの最小マイナーバージョンを取得する。
 ///
-/// WindowsとAndroidでは ::voicevox_get_onnxruntime_lib_unversioned_filename と同じ。
+/// @return 必要な最小マイナーバージョン
+///
+/// \orig-impl{voicevox_get_onnxruntime_lib_min_required_minor_version}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_get_onnxruntime_lib_min_required_minor_version() -> u32 {
+    init_logger_once(LibMode::Pub);
+    VoicevoxOnnxruntime::LIB_MIN_REQUIRED_MINOR_VERSION
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// サポートされるONNX Runtime 1.xの最大マイナーバージョンを取得する。
+///
+/// @return サポートされる最大マイナーバージョン
+///
+/// \orig-impl{voicevox_get_onnxruntime_lib_max_supported_minor_version}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_get_onnxruntime_lib_max_supported_minor_version() -> u32 {
+    init_logger_once(LibMode::Pub);
+    VoicevoxOnnxruntime::LIB_MAX_SUPPORTED_MINOR_VERSION
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// 推奨されるONNX Runtimeの動的ライブラリの、バージョン付きのファイル名。
+///
+/// WindowsとAndroidでは ::voicevox_get_onnxruntime_lib_recommended_unversioned_filename と同じ。
 ///
 /// \availability{
 ///   [リリース](https://github.com/voicevox/voicevox_core/releases)されているライブラリではiOSを除くプラットフォームで利用可能。詳細は<a href="#voicevox-core-availability">ファイルレベルの"Availability"の節</a>を参照。
 /// }
 ///
-/// \orig-impl{voicevox_get_onnxruntime_lib_versioned_filename}
+/// \orig-impl{voicevox_get_onnxruntime_lib_recommended_versioned_filename}
 #[cfg(feature = "load-onnxruntime")]
 #[unsafe(no_mangle)]
-pub extern "C" fn voicevox_get_onnxruntime_lib_versioned_filename() -> *const c_char {
-    init_logger_once();
-    const FILENAME: &CStr = VoicevoxOnnxruntime::LIB_VERSIONED_FILENAME;
+pub extern "C" fn voicevox_get_onnxruntime_lib_recommended_versioned_filename() -> *const c_char {
+    init_logger_once(LibMode::Pub);
+    const FILENAME: &CStr = VoicevoxOnnxruntime::LIB_RECOMMENDED_VERSIONED_FILENAME;
     C_STRING_DROP_CHECKER.blacklist(FILENAME).as_ptr()
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
-/// ONNX Runtimeの動的ライブラリの、バージョン無しのファイル名。
+/// 推奨されるONNX Runtimeの動的ライブラリの、バージョン無しのファイル名。
 ///
 /// \availability{
 ///   [リリース](https://github.com/voicevox/voicevox_core/releases)されているライブラリではiOSを除くプラットフォームで利用可能。詳細は<a href="#voicevox-core-availability">ファイルレベルの"Availability"の節</a>を参照。
 /// }
 ///
-/// \orig-impl{voicevox_get_onnxruntime_lib_unversioned_filename}
+/// \orig-impl{voicevox_get_onnxruntime_lib_recommended_unversioned_filename}
 #[cfg(feature = "load-onnxruntime")]
 #[unsafe(no_mangle)]
-pub extern "C" fn voicevox_get_onnxruntime_lib_unversioned_filename() -> *const c_char {
-    init_logger_once();
-    const FILENAME: &CStr = VoicevoxOnnxruntime::LIB_UNVERSIONED_FILENAME;
+pub extern "C" fn voicevox_get_onnxruntime_lib_recommended_unversioned_filename() -> *const c_char {
+    init_logger_once(LibMode::Pub);
+    const FILENAME: &CStr = VoicevoxOnnxruntime::LIB_RECOMMENDED_UNVERSIONED_FILENAME;
     C_STRING_DROP_CHECKER.blacklist(FILENAME).as_ptr()
 }
 
@@ -142,7 +224,7 @@ pub extern "C" fn voicevox_get_onnxruntime_lib_unversioned_filename() -> *const 
 pub struct VoicevoxLoadOnnxruntimeOptions {
     /// ONNX Runtimeのファイル名（モジュール名）もしくはファイルパスを指定する。
     ///
-    /// `dlopen`/[`LoadLibraryExW`](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw)の引数に使われる。デフォルトは ::voicevox_get_onnxruntime_lib_versioned_filename と同じ。
+    /// `dlopen`/[`LoadLibraryExW`](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw)の引数に使われる。デフォルトは ::voicevox_get_onnxruntime_lib_recommended_versioned_filename と同じ。
     filename: *const c_char,
 }
 
@@ -160,8 +242,8 @@ pub struct VoicevoxLoadOnnxruntimeOptions {
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_load_onnxruntime_options() -> VoicevoxLoadOnnxruntimeOptions
 {
-    init_logger_once();
-    let filename = VoicevoxOnnxruntime::LIB_VERSIONED_FILENAME;
+    init_logger_once(LibMode::Pub);
+    let filename = VoicevoxOnnxruntime::LIB_RECOMMENDED_VERSIONED_FILENAME;
     let filename = C_STRING_DROP_CHECKER.blacklist(filename).as_ptr();
     VoicevoxLoadOnnxruntimeOptions { filename }
 }
@@ -204,6 +286,8 @@ pub extern "C" fn voicevox_onnxruntime_get() -> Option<&'static VoicevoxOnnxrunt
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// ONNX Runtimeをロードして初期化する。
 ///
+/// 対象のONNX Runtimeのマイナーバージョンは ::voicevox_get_onnxruntime_lib_min_required_minor_version 以上でなければならない。 ::voicevox_get_onnxruntime_lib_max_supported_minor_version よりも大きい場合は警告を出す。
+///
 /// 一度成功したら、以後は引数を無視して同じ参照を返す。
 ///
 /// @param [in] options オプション
@@ -227,7 +311,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_load_once(
     options: VoicevoxLoadOnnxruntimeOptions,
     out_onnxruntime: NonNull<&'static VoicevoxOnnxruntime>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let filename = unsafe {
         // SAFETY: ユーザーに要求している条件で十分
         CStr::from_ptr(options.filename)
@@ -244,6 +328,8 @@ pub unsafe extern "C" fn voicevox_onnxruntime_load_once(
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// ONNX Runtimeを初期化する。
+///
+/// リンクされているONNX Runtimeのマイナーバージョンが ::voicevox_get_onnxruntime_lib_min_required_minor_version よりも小さい場合失敗する。 ::voicevox_get_onnxruntime_lib_max_supported_minor_version よりも大きい場合は警告を出す。
 ///
 /// 一度成功したら以後は同じ参照を返す。
 ///
@@ -265,7 +351,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_load_once(
 pub unsafe extern "C" fn voicevox_onnxruntime_init_once(
     out_onnxruntime: NonNull<&'static VoicevoxOnnxruntime>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let instance = VoicevoxOnnxruntime::init_once()?;
         unsafe {
@@ -294,7 +380,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_init_once(
 ///
 /// \orig-impl{OpenJtalkRc}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct OpenJtalkRc {
     _padding: MaybeUninit<[u8; 1]>,
 }
@@ -327,7 +413,7 @@ pub unsafe extern "C" fn voicevox_open_jtalk_rc_new(
     open_jtalk_dic_dir: *const c_char,
     out_open_jtalk: NonNull<NonNull<OpenJtalkRc>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let open_jtalk_dic_dir = ensure_utf8(unsafe { CStr::from_ptr(open_jtalk_dic_dir) })?;
@@ -352,7 +438,7 @@ pub extern "C" fn voicevox_open_jtalk_rc_use_user_dict(
     open_jtalk: *const OpenJtalkRc,
     user_dict: *const VoicevoxUserDict,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         open_jtalk.body().use_user_dict(&user_dict.body())?;
         Ok(())
@@ -362,7 +448,7 @@ pub extern "C" fn voicevox_open_jtalk_rc_use_user_dict(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 日本語のテキストを解析する。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] open_jtalk Open JTalkのオブジェクト
 /// @param [in] text UTF-8の日本語テキスト
@@ -375,7 +461,7 @@ pub unsafe extern "C" fn voicevox_open_jtalk_rc_analyze(
     text: *const c_char,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let text = unsafe {
         // SAFETY: The safety contract must be upheld by the caller.
         CStr::from_ptr(text)
@@ -411,7 +497,7 @@ pub unsafe extern "C" fn voicevox_open_jtalk_rc_analyze(
 /// \no-orig-impl{voicevox_open_jtalk_rc_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_open_jtalk_rc_delete(open_jtalk: *mut OpenJtalkRc) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     open_jtalk.drop_body();
 }
 
@@ -427,7 +513,14 @@ pub extern "C" fn voicevox_open_jtalk_rc_delete(open_jtalk: *mut OpenJtalkRc) {
 pub enum VoicevoxOnExistingVoiceModelId {
     /// エラーにする。デフォルトのふるまい
     VOICEVOX_ON_EXISTING_VOICE_MODEL_ID_ERROR = 0,
-    /// 再読み込みする。VOICEVOX COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る
+    /// 再読み込みする。
+    ///
+    /// VOICEVOX
+    /// COREでは、長文のテキストを一度に音声合成するとCPU/GPUメモリが大量に占有されたままになる。再読み込みを行うとメモリの使用量が元に戻る。
+    ///
+    /// ただし以下の条件を満たす場合、満たさなくなるまで古いメモリは解放されない。
+    ///
+    /// - 指定された音声モデルを使った処理が実行中。
     VOICEVOX_ON_EXISTING_VOICE_MODEL_ID_RELOAD = 1,
     /// 何もしない
     VOICEVOX_ON_EXISTING_VOICE_MODEL_ID_SKIP = 2,
@@ -470,7 +563,7 @@ pub struct VoicevoxInitializeOptions {
 /// \no-orig-impl{voicevox_make_default_initialize_options}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_initialize_options() -> VoicevoxInitializeOptions {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxInitializeOptions::default()
 }
 
@@ -481,7 +574,7 @@ pub extern "C" fn voicevox_make_default_initialize_options() -> VoicevoxInitiali
 /// \orig-impl{voicevox_get_version}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_get_version() -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     return C_STRING_DROP_CHECKER.blacklist(VERSION).as_ptr();
 
     const VERSION: &CStr = if let Ok(version) =
@@ -494,9 +587,20 @@ pub extern "C" fn voicevox_get_version() -> *const c_char {
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::VOICEVOX_FRAME_RATE を返す。
+///
+/// @return ::VOICEVOX_FRAME_RATE
+///
+/// \orig-impl{voicevox_get_frame_rate}
+#[unsafe(no_mangle)]
+pub const extern "C" fn voicevox_get_frame_rate() -> f64 {
+    VOICEVOX_FRAME_RATE
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// AccentPhraseの配列からAudioQueryを作る。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] accent_phrases_json AccentPhraseの配列のJSON文字列
 /// @param [out] output_accent_phrases_json 生成先
@@ -512,7 +616,7 @@ pub unsafe extern "C" fn voicevox_audio_query_create_from_accent_phrases(
     accent_phrases_json: *const c_char,
     output_audio_query_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let accent_phrases_json = unsafe {
         // SAFETY: The safety contract must be upheld by the caller.
         CStr::from_ptr(accent_phrases_json)
@@ -531,6 +635,198 @@ pub unsafe extern "C" fn voicevox_audio_query_create_from_accent_phrases(
     })())
 }
 
+/// ::voicevox_audio_query_frame_length のオプション。
+///
+/// \no-orig-impl{VoicevoxAudioQueryFrameLengthOptions}
+#[repr(C)]
+pub struct VoicevoxAudioQueryFrameLengthOptions {
+    /// [`AccentPhrase::is_interrogative`](../rust_api/voicevox_core/struct.AccentPhrase.html#structfield.is_interrogative)を認識するかどうか
+    enable_interrogative_upspeak: bool,
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// デフォルトの `voicevox_audio_query_frame_length` のオプションを生成する。
+///
+/// @return デフォルト値が設定された `voicevox_audio_query_frame_length` のオプション
+///
+/// \no-orig-impl{voicevox_make_default_audio_query_frame_length_options}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_make_default_audio_query_frame_length_options()
+-> VoicevoxAudioQueryFrameLengthOptions {
+    init_logger_once(LibMode::Pub);
+    Default::default()
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// 音声の総フレーム数を算出する。
+///
+/// 音声の秒数は、フレーム数を ::VOICEVOX_FRAME_RATE で割った値で表せる。
+///
+/// 算出した値は[`SIZE_MAX`]で飽和する。算出方法は以下の通り。
+///
+/// 1. 以下の秒数を32-bit浮動小数点数として解釈して集める。
+///     - [`AudioQuery::pre_phoneme_length`]
+///     - [`AudioQuery::accent_phrases`]の要素ごとに
+///         - [`AccentPhrase::moras`]の要素ごとに
+///             - [`Mora::consonant_length`]
+///             - [`Mora::vowel_length`]
+///         - ::VoicevoxAudioQueryFrameLengthOptions::enable_interrogative_upspeak
+///           かつ[`AccentPhrase::is_interrogative`]かつ`moras`の最後の[`Mora::pitch`]が`0.0`以外のとき、`0.15`秒
+///         - [`AccentPhrase::pause_mora`]の`Mora::consonant_length`（通常はない）
+///         - `AccentPhrase::pause_mora`の`Mora::vowel_length`
+///     - [`AudioQuery::post_phoneme_length`]
+/// 2. それぞれの秒数を`secs`として、対応するフレーム長を`round_ties_even(round_ties_even(secs * (float)VOICEVOX_FRAME_RATE) / speed_scale)`として算出する。ここで`round_ties_even`は[Rustの`f32::round_ties_even`]であり、libmの[`roundevenf(3)`]と同様IEEE 754の`roundToIntegralTiesToEven`演算を行う。[`AudioQuery::speed_scale`]も32-bit浮動小数点数として解釈し、乗算と除算も32-bit浮動小数点数上で行う。
+/// 3. 各フレーム長を足し合わせる。
+///
+/// `AudioQuery`に対応する音声の長さは将来的に変わる可能性がある。例えば、秒数を64-bit浮動小数点数として解釈しているVOICEVOX
+/// ENGINEと挙動を揃える可能性がある。
+///
+/// [`SIZE_MAX`]: https://en.cppreference.com/c/types/limits
+/// [`AudioQuery::pre_phoneme_length`]: ../rust_api/voicevox_core/struct.AudioQuery.html#structfield.pre_phoneme_length
+/// [`AudioQuery::accent_phrases`]: ../rust_api/voicevox_core/struct.AudioQuery.html#structfield.accent_phrases
+/// [`AccentPhrase::moras`]: ../rust_api/voicevox_core/struct.AccentPhrase.html#structfield.moras
+/// [`Mora::consonant_length`]: ../rust_api/voicevox_core/struct.Mora.html#structfield.consonant_length
+/// [`Mora::vowel_length`]: ../rust_api/voicevox_core/struct.Mora.html#structfield.vowel_length
+/// [`AccentPhrase::is_interrogative`]: ../rust_api/voicevox_core/struct.AccentPhrase.html#structfield.is_interrogative
+/// [`Mora::pitch`]: ../rust_api/voicevox_core/struct.Mora.html#structfield.pitch
+/// [`AccentPhrase::pause_mora`]: ../rust_api/voicevox_core/struct.AccentPhrase.html#structfield.pause_mora
+/// [`AudioQuery::post_phoneme_length`]: ../rust_api/voicevox_core/struct.AudioQuery.html#structfield.post_phoneme_length
+/// [Rustの`f32::round_ties_even`]: https://doc.rust-lang.org/stable/std/primitive.f32.html#method.round_ties_even
+/// [`roundevenf(3)`]: https://en.cppreference.com/w/c/numeric/math/roundeven
+/// [`AudioQuery::speed_scale`]: ../rust_api/voicevox_core/struct.AudioQuery.html#structfield.speed_scale
+///
+/// @param [in] audio_query_json `AudioQuery`型のJSON
+/// @param [in] options オプション
+/// @param [out] output_frame_length 算出した総フレーム数の出力先
+///
+/// @returns 成功時には ::VOICEVOX_RESULT_OK 、失敗時には ::VOICEVOX_RESULT_INVALID_UTF8_INPUT_ERROR または ::VOICEVOX_RESULT_INVALID_AUDIO_QUERY_ERROR
+///
+/// \examples{
+/// ```c
+/// char *query = NULL;
+/// VoicevoxAudioFeature *audio = NULL;
+///
+/// VoicevoxResultCode voicevox_result = VOICEVOX_RESULT_OK;
+///
+/// #define TRY(result)                                                            \
+///   do {                                                                         \
+///     voicevox_result = result;                                                  \
+///     if (voicevox_result != VOICEVOX_RESULT_OK) {                               \
+///       goto cleanup;                                                            \
+///     }                                                                          \
+///   } while (0)
+/// ```
+///
+/// ```c
+/// TRY(voicevox_synthesizer_create_audio_query(
+///     synth, "こんにちは、音声合成の世界へようこそ？", WHATEVER_STYLE1,
+///     &query));
+///
+/// TRY(voicevox_synthesizer_create_audio_feature(
+///     synth, query, WHATEVER_STYLE2, voicevox_make_default_synthesis_options(),
+///     &audio));
+///
+/// size_t frame_length_of_audio_query;
+/// TRY(voicevox_audio_query_frame_length(
+///     query, voicevox_make_default_audio_query_frame_length_options(),
+///     &frame_length_of_audio_query));
+///
+/// const size_t frame_length_of_audio_feature = voicevox_audio_feature_len(audio);
+///
+/// assert(frame_length_of_audio_query == frame_length_of_audio_feature);
+/// ```
+///
+/// ```c
+/// size_t to_frame_length(float secs, float speed_scale) {
+///   const float kFrameRate = (float)VOICEVOX_FRAME_RATE;
+///   return roundevenf(roundevenf(secs * kFrameRate) / speed_scale);
+/// }
+///
+/// int main(void) {
+///   // …
+///
+///   // speed_scale         = 1.2f
+///   // pre_phoneme_length  = 3.3f
+///   // post_phoneme_length = 4.4f
+///   const char *kQuery = "{\n"
+///                        "  \"accent_phrases\": [],\n"
+///                        "  \"speedScale\": 1.2,\n"
+///                        "  \"pitchScale\": 0.0,\n"
+///                        "  \"intonationScale\": 1.0,\n"
+///                        "  \"volumeScale\": 1.0,\n"
+///                        "  \"prePhonemeLength\": 3.3,\n"
+///                        "  \"postPhonemeLength\": 4.4,\n"
+///                        "  \"outputSamplingRate\": 24000,\n"
+///                        "  \"outputStereo\": false\n"
+///                        "}\n";
+///
+///   size_t frame_length;
+///   TRY(voicevox_audio_query_frame_length(
+///       kQuery, voicevox_make_default_audio_query_frame_length_options(),
+///       &frame_length));
+///
+///   assert(frame_length ==
+///          // `speed_scale`, `pre_phoneme_length`
+///          to_frame_length(3.3f, 1.2f)
+///              // `speed_scale`, `consonant_length`, `vowel_length`,
+///              // `is_interrogative`
+///              + 0
+///              // `speed_scale`, `post_phoneme_length`
+///              + to_frame_length(4.4f, 1.2f));
+///
+///   // …
+/// }
+/// ```
+///
+/// ```c
+/// // speed_scale = FLT_MIN
+/// const char *kQuery = "{\n"
+///                      "  \"accent_phrases\": [],\n"
+///                      "  \"speedScale\": 1.1754943508222875e-38,\n"
+///                      "  \"pitchScale\": 0.0,\n"
+///                      "  \"intonationScale\": 1.0,\n"
+///                      "  \"volumeScale\": 1.0,\n"
+///                      "  \"prePhonemeLength\": 0.1,\n"
+///                      "  \"postPhonemeLength\": 0.1,\n"
+///                      "  \"outputSamplingRate\": 24000,\n"
+///                      "  \"outputStereo\": false\n"
+///                      "}\n";
+///
+/// size_t frame_length;
+/// TRY(voicevox_audio_query_frame_length(
+///     kQuery, voicevox_make_default_audio_query_frame_length_options(),
+///     &frame_length));
+///
+/// assert(frame_length == SIZE_MAX);
+/// ```
+/// }
+///
+/// \safety{
+/// - `audio_query_json`はヌル終端文字列を指し、かつ<a href="#voicevox-core-safety">読み込みについて有効</a>でなければならない。
+/// - `output_frame_length`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_audio_query_frame_length}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_audio_query_frame_length(
+    audio_query_json: *const c_char,
+    options: VoicevoxAudioQueryFrameLengthOptions,
+    output_frame_length: NonNull<usize>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    // SAFETY: The safety contract must be upheld by the caller.
+    let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
+    into_result_code_with_error((|| {
+        let Saturating(frame_length) = AudioQuery::from_json_without_validation(audio_query_json)?
+            .frame_length()
+            .enable_interrogative_upspeak(options.enable_interrogative_upspeak)
+            .calculate();
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { output_frame_length.write_unaligned(frame_length) };
+        Ok(())
+    })())
+}
+
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 与えられたJSONが`AudioQuery`型として不正であるときエラーを返す。
 ///
@@ -538,19 +834,8 @@ pub unsafe extern "C" fn voicevox_audio_query_create_from_accent_phrases(
 ///
 /// - [Rust APIの`AudioQuery`型]としてデシリアライズ不可、もしくはJSONとして不正。
 /// - `accent_phrases`の要素のうちいずれかが、 ::voicevox_accent_phrase_validate でエラーになる。
-/// - `outputSamplingRate`が`24000`の倍数ではない、もしくは`0` (将来的に解消予定。cf. [#762])。
 ///
 /// [Rust APIの`AudioQuery`型]: ../rust_api/voicevox_core/struct.AudioQuery.html
-/// [#762]: https://github.com/VOICEVOX/voicevox_core/issues/762
-///
-/// 次の状態に対しては警告のログを出す。将来的にはエラーになる予定。
-///
-/// - `accent_phrases`の要素のうちいずれかが警告が出る状態。
-/// - `speedScale`が負。
-/// - `volumeScale`が負。
-/// - `prePhonemeLength`が負。
-/// - `postPhonemeLength`が負。
-/// - `outputSamplingRate`が`24000`以外の値（エラーと同様将来的に解消予定）。
 ///
 /// @param [in] audio_query_json `AudioQuery`型のJSON
 ///
@@ -565,7 +850,7 @@ pub unsafe extern "C" fn voicevox_audio_query_create_from_accent_phrases(
 pub unsafe extern "C" fn voicevox_audio_query_validate(
     audio_query_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
     into_result_code_with_error(AudioQuery::validate_json(audio_query_json).map(|_| ()))
@@ -578,14 +863,9 @@ pub unsafe extern "C" fn voicevox_audio_query_validate(
 ///
 /// - [Rust APIの`AccentPhrase`型]としてデシリアライズ不可、もしくはJSONとして不正。
 /// - `moras`もしくは`pause_mora`の要素のうちいずれかが、 ::voicevox_mora_validate でエラーになる。
-/// - `accent`が`0`。
+/// - `accent`が`moras`の数を超過している。
 ///
 /// [Rust APIの`AccentPhrase`型]: ../rust_api/voicevox_core/struct.AccentPhrase.html
-///
-/// 次の状態に対しては警告のログを出す。将来的にはエラーになる予定。
-///
-/// - `moras`もしくは`pause_mora`の要素のうちいずれかが、警告が出る状態。
-/// - `accent`が`moras`の数を超過している。
 ///
 /// @param [in] accent_phrase_json `AccentPhrase`型のJSON
 ///
@@ -600,7 +880,7 @@ pub unsafe extern "C" fn voicevox_audio_query_validate(
 pub unsafe extern "C" fn voicevox_accent_phrase_validate(
     accent_phrase_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let accent_phrase_json = unsafe { CStr::from_ptr(accent_phrase_json) };
     into_result_code_with_error(AccentPhrase::validate_json(accent_phrase_json).map(|_| ()))
@@ -613,15 +893,8 @@ pub unsafe extern "C" fn voicevox_accent_phrase_validate(
 ///
 /// - [Rust APIの`Mora`型]としてデシリアライズ不可、もしくはJSONとして不正。
 /// - `consonant`と`consonant_length`の有無が不一致。
-/// - `consonant`が子音以外の音素であるか、もしくは音素として不正。
-/// - `vowel`が子音であるか、もしくは音素として不正。
 ///
 /// [Rust APIの`Mora`型]: ../rust_api/voicevox_core/struct.Mora.html
-///
-/// 次の状態に対しては警告のログを出す。将来的にはエラーになる予定。
-///
-/// - `consonant_length`が負。
-/// - `vowel_length`が負。
 ///
 /// @param [in] mora_json `Mora`型のJSON
 ///
@@ -634,7 +907,7 @@ pub unsafe extern "C" fn voicevox_accent_phrase_validate(
 /// \orig-impl{voicevox_mora_validate}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voicevox_mora_validate(mora_json: *const c_char) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let mora_json = unsafe { CStr::from_ptr(mora_json) };
     into_result_code_with_error(Mora::validate_json(mora_json).map(|_| ()))
@@ -662,7 +935,7 @@ pub unsafe extern "C" fn voicevox_mora_validate(mora_json: *const c_char) -> Voi
 /// \orig-impl{voicevox_score_validate}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voicevox_score_validate(score_json: *const c_char) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let score_json = unsafe { CStr::from_ptr(score_json) };
     into_result_code_with_error(Score::validate_json(score_json).map(|_| ()))
@@ -690,7 +963,7 @@ pub unsafe extern "C" fn voicevox_score_validate(score_json: *const c_char) -> V
 /// \orig-impl{voicevox_note_validate}
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn voicevox_note_validate(note_json: *const c_char) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let note_json = unsafe { CStr::from_ptr(note_json) };
     into_result_code_with_error(Note::validate_json(note_json).map(|_| ()))
@@ -705,10 +978,6 @@ pub unsafe extern "C" fn voicevox_note_validate(note_json: *const c_char) -> Voi
 ///
 /// [Rust APIの`FrameAudioQuery`型]: ../rust_api/voicevox_core/struct.FrameAudioQuery.html
 ///
-/// 次の状態に対しては警告のログを出す。将来的にはエラーになる予定。
-///
-/// - `outputSamplingRate`が`24000`以外の値（将来的に解消予定）。
-///
 /// @param [in] frame_audio_query_json `FrameAudioQuery`型のJSON
 ///
 /// @returns 成功時には ::VOICEVOX_RESULT_OK 、失敗時には ::VOICEVOX_RESULT_INVALID_FRAME_AUDIO_QUERY_ERROR
@@ -722,7 +991,7 @@ pub unsafe extern "C" fn voicevox_note_validate(note_json: *const c_char) -> Voi
 pub unsafe extern "C" fn voicevox_frame_audio_query_validate(
     frame_audio_query_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let frame_audio_query_json = unsafe { CStr::from_ptr(frame_audio_query_json) };
     into_result_code_with_error(FrameAudioQuery::validate_json(frame_audio_query_json).map(|_| ()))
@@ -750,7 +1019,7 @@ pub unsafe extern "C" fn voicevox_frame_audio_query_validate(
 pub unsafe extern "C" fn voicevox_frame_phoneme_validate(
     frame_phoneme_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     // SAFETY: The safety contract must be upheld by the caller.
     let frame_phoneme_json = unsafe { CStr::from_ptr(frame_phoneme_json) };
     into_result_code_with_error(FramePhoneme::validate_json(frame_phoneme_json).map(|_| ()))
@@ -779,7 +1048,7 @@ pub unsafe extern "C" fn voicevox_ensure_compatible(
     score_json: *const c_char,
     frame_audio_query_json: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
 
     // SAFETY: The safety contract must be upheld by the caller.
     let score_json = unsafe { CStr::from_ptr(score_json) };
@@ -792,6 +1061,55 @@ pub unsafe extern "C" fn voicevox_ensure_compatible(
     })())
 }
 
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// signed 16-bit little endianのPCMデータからWAV形式のバイナリを生成する。
+///
+/// `pcm`がヌルならクラッシュする。
+///
+/// @param [in] pcm_length PCMデータのバイト長
+/// @param [in] pcm PCMデータ。非ヌル
+/// @param [in] sampling_rate サンプリングレート
+/// @param [in] is_stereo ステレオかどうか
+/// @param [out] output_wav_length 出力のバイト長
+/// @param [out] output_wav 出力先
+///
+/// \safety{
+/// - `pcm_length > 0`のとき、`pcm`は長さ`pcm_length`にわたって<a href="#voicevox-core-safety">読み込みについて有効</a>でなければならない。
+/// - `output_wav_length`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// - `output_wav`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_wav_from_s16le}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_wav_from_s16le(
+    pcm_length: usize,
+    pcm: *const u8,
+    sampling_rate: u32,
+    is_stereo: bool,
+    output_wav_length: NonNull<usize>,
+    output_wav: NonNull<NonNull<u8>>,
+) {
+    init_logger_once(LibMode::Pub);
+    if pcm.is_null() {
+        panic!(
+            "`pcm`は非ヌルのポインタでなくてはなりません{}",
+            match pcm_length {
+                0 =>
+                    ": `pcm_length`が`0`のときは`voicevox_empty_bytes`か、\
+                     適当な非ヌルのポインタを渡してください",
+                _ => "",
+            },
+        );
+    }
+    // SAFETY:
+    // - We have denied null.
+    // - The safety contract must be upheld by the caller.
+    let pcm = unsafe { std::slice::from_raw_parts(pcm, pcm_length) };
+    let wav = voicevox_core::wav_from_s16le(pcm, sampling_rate, is_stereo);
+    // SAFETY: The safety contract must be upheld by the caller.
+    unsafe { U8_SLICE_OWNER.own_and_lend(wav, output_wav, output_wav_length) };
+}
+
 /// 音声モデルファイル。
 ///
 /// VVMファイルと対応する。
@@ -799,14 +1117,14 @@ pub unsafe extern "C" fn voicevox_ensure_compatible(
 ///
 /// \orig-impl{VoicevoxVoiceModelFile}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct VoicevoxVoiceModelFile {
     _padding: MaybeUninit<[u8; 1]>,
 }
 
 /// 音声モデルID。
 ///
-/// ::VoicevoxSynthesizer はこのIDをキーとして、音声モデルのロード・アンロードを行う。
+/// ::VoicevoxSynthesizer はこのIDをキーとして、音声モデルの挿入・削除を行う。
 ///
 /// 同じIDを持つ複数のVVMファイルがあるときは、ファイルとして新しい方を常に使うことが推奨される。[VOICEVOX/voicevox_vvm]で管理されているVVMでは、次の方針が取られている。
 ///
@@ -847,7 +1165,7 @@ pub unsafe extern "C" fn voicevox_voice_model_file_open(
     path: *const c_char,
     out_model: NonNull<NonNull<VoicevoxVoiceModelFile>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let path = ensure_utf8(unsafe { CStr::from_ptr(path) })?;
@@ -874,7 +1192,7 @@ pub unsafe extern "C" fn voicevox_voice_model_file_id(
     model: *const VoicevoxVoiceModelFile,
     output_voice_model_id: NonNull<[u8; 16]>,
 ) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let id = model.body().id().0.into_bytes();
     unsafe { output_voice_model_id.write_unaligned(id) };
 }
@@ -882,7 +1200,7 @@ pub unsafe extern "C" fn voicevox_voice_model_file_id(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// ::VoicevoxVoiceModelFile からメタ情報を取得する。
 ///
-/// JSONの解放は ::voicevox_json_free で行う。
+/// JSONの解放は ::voicevox_string_free で行う。
 ///
 /// @param [in] model 音声モデル
 ///
@@ -893,7 +1211,7 @@ pub unsafe extern "C" fn voicevox_voice_model_file_id(
 pub extern "C" fn voicevox_voice_model_file_create_metas_json(
     model: *const VoicevoxVoiceModelFile,
 ) -> *mut c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     C_STRING_DROP_CHECKER.whitelist(model.metas()).into_raw()
 }
 
@@ -909,7 +1227,7 @@ pub extern "C" fn voicevox_voice_model_file_create_metas_json(
 /// \no-orig-impl{voicevox_voice_model_file_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_voice_model_file_delete(model: *mut VoicevoxVoiceModelFile) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     model.drop_body();
 }
 
@@ -919,7 +1237,7 @@ pub extern "C" fn voicevox_voice_model_file_delete(model: *mut VoicevoxVoiceMode
 ///
 /// \orig-impl{VoicevoxSynthesizer}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct VoicevoxSynthesizer {
     _padding: MaybeUninit<[u8; 1]>,
 }
@@ -947,7 +1265,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_new(
     options: VoicevoxInitializeOptions,
     out_synthesizer: NonNull<NonNull<VoicevoxSynthesizer>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let synthesizer = VoicevoxSynthesizer::new(onnxruntime, open_jtalk, options)?;
         // SAFETY: The safety contract must be upheld by the caller.
@@ -968,7 +1286,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_new(
 /// \no-orig-impl{voicevox_synthesizer_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_synthesizer_delete(synthesizer: *mut VoicevoxSynthesizer) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     synthesizer.drop_body();
 }
 
@@ -989,7 +1307,7 @@ pub struct VoicevoxLoadVoiceModelOptions {
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_load_voice_model_options() -> VoicevoxLoadVoiceModelOptions
 {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxLoadVoiceModelOptions::default()
 }
 
@@ -1009,18 +1327,23 @@ pub extern "C" fn voicevox_synthesizer_load_voice_model(
     model: *const VoicevoxVoiceModelFile,
     options: VoicevoxLoadVoiceModelOptions,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let VoicevoxLoadVoiceModelOptions { on_existing } = options;
     into_result_code_with_error(synthesizer.load_voice_model(&model.body(), on_existing.into()))
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
-/// 音声モデルの読み込みを解除する。
+/// 指定された音声モデルを ::VoicevoxSynthesizer から取り除く。
+///
+/// 音声モデルを取り除くことでメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
+///
+/// - 指定された音声モデルを使った処理が実行中。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] model_id 音声モデルID
 ///
-/// @returns 結果コード
+/// @returns 結果コード。エラーは
+///          \ref VOICEVOX_RESULT_MODEL_NOT_FOUND_ERROR
 ///
 /// \safety{
 /// - `model_id`は<a href="#voicevox-core-safety">読み込みについて有効</a>でなければならない。
@@ -1032,7 +1355,7 @@ pub extern "C" fn voicevox_synthesizer_unload_voice_model(
     synthesizer: *const VoicevoxSynthesizer,
     model_id: VoicevoxVoiceModelId<'_>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let model_id = model_id.to_model_id();
     into_result_code_with_error(synthesizer.unload_voice_model(model_id).map_err(Into::into))
 }
@@ -1064,7 +1387,7 @@ pub extern "C" fn voicevox_synthesizer_get_onnxruntime(
 pub extern "C" fn voicevox_synthesizer_is_gpu_mode(
     synthesizer: *const VoicevoxSynthesizer,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     synthesizer.body().is_gpu_mode()
 }
 
@@ -1086,7 +1409,7 @@ pub extern "C" fn voicevox_synthesizer_is_loaded_voice_model(
     synthesizer: *const VoicevoxSynthesizer,
     model_id: VoicevoxVoiceModelId<'_>,
 ) -> bool {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let model_id = model_id.to_model_id();
     synthesizer.body().is_loaded_voice_model(model_id)
 }
@@ -1094,7 +1417,7 @@ pub extern "C" fn voicevox_synthesizer_is_loaded_voice_model(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 今読み込んでいる音声モデルのメタ情報を、JSONで取得する。
 ///
-/// JSONの解放は ::voicevox_json_free で行う。
+/// JSONの解放は ::voicevox_string_free で行う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 ///
@@ -1105,7 +1428,7 @@ pub extern "C" fn voicevox_synthesizer_is_loaded_voice_model(
 pub extern "C" fn voicevox_synthesizer_create_metas_json(
     synthesizer: *const VoicevoxSynthesizer,
 ) -> *mut c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let metas = synthesizer.metas();
     C_STRING_DROP_CHECKER.whitelist(metas).into_raw()
 }
@@ -1113,7 +1436,7 @@ pub extern "C" fn voicevox_synthesizer_create_metas_json(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// ONNX Runtimeとして利用可能なデバイスの情報を、JSONで取得する。
 ///
-/// JSONの解放は ::voicevox_json_free で行う。
+/// JSONの解放は ::voicevox_string_free で行う。
 ///
 /// あくまでONNX Runtimeが対応しているデバイスの情報であることに注意。GPUが使える環境ではなかったとしても`cuda`や`dml`は`true`を示しうる。
 ///
@@ -1140,7 +1463,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_create_supported_devices_json(
     onnxruntime: &'static VoicevoxOnnxruntime,
     output_supported_devices_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let supported_devices = CString::new(onnxruntime.0.supported_devices()?.to_json()).unwrap();
         unsafe {
@@ -1158,7 +1481,7 @@ pub unsafe extern "C" fn voicevox_onnxruntime_create_supported_devices_json(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// AquesTalk風記法から、AudioQueryをJSONとして生成する。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] kana AquesTalk風記法
@@ -1189,7 +1512,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_audio_query_from_kana(
     style_id: VoicevoxStyleId,
     output_audio_query_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let kana = unsafe { CStr::from_ptr(kana) };
@@ -1212,7 +1535,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_audio_query_from_kana(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 日本語テキストから、AudioQueryをJSONとして生成する。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// ::voicevox_synthesizer_create_accent_phrases と ::voicevox_audio_query_create_from_accent_phrases
 /// が一体になったショートハンド。詳細は[テキスト音声合成の流れ]を参照。
@@ -1248,7 +1571,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_audio_query(
     style_id: VoicevoxStyleId,
     output_audio_query_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let text = unsafe { CStr::from_ptr(text) };
@@ -1271,7 +1594,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_audio_query(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// AquesTalk風記法から、AccentPhrase (アクセント句)の配列をJSON形式で生成する。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] kana AquesTalk風記法
@@ -1303,7 +1626,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_accent_phrases_from_kana(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let kana = ensure_utf8(unsafe { CStr::from_ptr(kana) })?;
@@ -1324,7 +1647,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_accent_phrases_from_kana(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 日本語テキストから、AccentPhrase (アクセント句)の配列をJSON形式で生成する。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// ::voicevox_open_jtalk_rc_analyze と ::voicevox_synthesizer_replace_mora_data
 /// が一体になったショートハンド。詳細は[テキスト音声合成の流れ]を参照。
@@ -1360,7 +1683,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_accent_phrases(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let text = ensure_utf8(unsafe { CStr::from_ptr(text) })?;
@@ -1381,7 +1704,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_accent_phrases(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// AccentPhraseの配列の音高・音素長を、特定の声で生成しなおす。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// ::voicevox_synthesizer_replace_phoneme_length と ::voicevox_synthesizer_replace_mora_pitch
 /// が一体になったショートハンド。詳細は[テキスト音声合成の流れ]を参照。
@@ -1408,7 +1731,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_replace_mora_data(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let accent_phrases_json = unsafe { CStr::from_ptr(accent_phrases_json) };
@@ -1430,7 +1753,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_replace_mora_data(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// AccentPhraseの配列の音素長を、特定の声で生成しなおす。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] accent_phrases_json AccentPhraseの配列のJSON文字列
@@ -1452,7 +1775,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_replace_phoneme_length(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let accent_phrases_json = unsafe { CStr::from_ptr(accent_phrases_json) };
@@ -1474,7 +1797,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_replace_phoneme_length(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// AccentPhraseの配列の音高を、特定の声で生成しなおす。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] accent_phrases_json AccentPhraseの配列のJSON文字列
@@ -1496,7 +1819,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_replace_mora_pitch(
     style_id: VoicevoxStyleId,
     output_accent_phrases_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let accent_phrases_json = unsafe { CStr::from_ptr(accent_phrases_json) };
@@ -1531,14 +1854,14 @@ pub struct VoicevoxSynthesisOptions {
 /// \no-orig-impl{voicevox_make_default_synthesis_options}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_synthesis_options() -> VoicevoxSynthesisOptions {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxSynthesisOptions::default()
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// AudioQueryから音声合成を行う。
 ///
-/// 生成したWAVデータを解放するには ::voicevox_wav_free を使う。
+/// 生成したWAVデータを解放するには ::voicevox_bytes_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] audio_query_json AudioQueryのJSON文字列
@@ -1565,7 +1888,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_synthesis(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
@@ -1584,6 +1907,363 @@ pub unsafe extern "C" fn voicevox_synthesizer_synthesis(
     })())
 }
 
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// AudioQueryから音声合成用の中間表現を<b>構築</b>(_construct_)する。
+///
+/// 生成した中間表現を解放するには ::voicevox_audio_feature_delete を使う。
+///
+/// `audio_query_json`で指定した`AudioQuery`の`outputSamplingRate`が`24000`以外の値の場合`WARN`レベルのログを出す。
+/// ::voicevox_synthesizer_render
+/// は`outputSamplingRate`に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
+///
+/// C APIには、区間をまたいでリサンプリングできる`streaming_synthesis`に相当する関数はまだない。
+///
+/// > [!WARNING]
+/// > ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
+///
+/// [ストリーミング音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成
+///
+/// @param [in] synthesizer 音声シンセサイザ
+/// @param [in] audio_query_json AudioQueryのJSON文字列
+/// @param [in] style_id スタイルID
+/// @param [in] options オプション
+/// @param [out] out_audio_feature 構築先
+///
+/// @returns 結果コード
+///
+/// \safety{
+/// - `audio_query_json`はヌル終端文字列を指し、かつ<a href="#voicevox-core-safety">読み込みについて有効</a>でなければならない。
+/// - `out_audio_feature`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_synthesizer_create_audio_feature}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_synthesizer_create_audio_feature(
+    synthesizer: *const VoicevoxSynthesizer,
+    audio_query_json: *const c_char,
+    style_id: VoicevoxStyleId,
+    options: VoicevoxSynthesisOptions,
+    out_audio_feature: NonNull<NonNull<VoicevoxAudioFeature>>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    into_result_code_with_error((|| {
+        // SAFETY: The safety contract must be upheld by the caller.
+        let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
+        let audio_query = ValidateJson::validate_json(audio_query_json)?;
+        let VoicevoxSynthesisOptions {
+            enable_interrogative_upspeak,
+        } = options;
+        let audio_feature = synthesizer
+            .body()
+            .create_audio_feature(&audio_query, StyleId::new(style_id))
+            .enable_interrogative_upspeak(enable_interrogative_upspeak)
+            .perform()?;
+        let audio_feature = <VoicevoxAudioFeature as CApiObject>::new(audio_feature);
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { out_audio_feature.write_unaligned(audio_feature) };
+        Ok(())
+    })())
+}
+
+/// 音声合成用の中間表現。
+///
+/// <b>構築</b>(_construction_)は ::voicevox_synthesizer_create_audio_feature で行い、<b>破棄</b>(_destruction_)は ::voicevox_audio_feature_delete で行う。
+///
+/// \orig-impl{VoicevoxAudioFeature}
+#[derive(Debug, Educe)]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
+pub struct VoicevoxAudioFeature {
+    _padding: MaybeUninit<[u8; 1]>,
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::VoicevoxAudioFeature の総フレーム数を取得する。
+///
+/// この ::VoicevoxAudioFeature
+/// を生成するときに用いた`AudioQuery`について、生成時と同じ疑問文の語尾上昇設定で
+/// ::voicevox_audio_query_frame_length により算出した値に等しい。
+///
+/// @param [in] audio_feature 音声合成用の中間表現
+///
+/// @returns 総フレーム数
+///
+/// \orig-impl{voicevox_audio_feature_len}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_audio_feature_len(audio_feature: *const VoicevoxAudioFeature) -> usize {
+    init_logger_once(LibMode::Pub);
+    audio_feature.len()
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::voicevox_audio_feature_len で取得する長さが`0`かどうか。
+///
+/// @param [in] audio_feature 音声合成用の中間表現
+///
+/// @returns 長さが`0`なら`true`、それ以外は`false`
+///
+/// \orig-impl{voicevox_audio_feature_is_empty}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_audio_feature_is_empty(
+    audio_feature: *const VoicevoxAudioFeature,
+) -> bool {
+    init_logger_once(LibMode::Pub);
+    audio_feature.is_empty()
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// 指定された範囲に対応した ::VoicevoxAudioFeatureSlice を返す。
+///
+/// `audio_feature`は複製されずにそのまま構造体に入る。解放は不要。
+///
+/// @param [in] audio_feature
+/// @param [in] start_inclusive 開始フレーム番号
+/// @param [in] end 終了フレーム番号
+/// @param [in] end_is_inclusive `end`を含むかどうか
+/// @param [in] clamp
+/// @param [in] allow_start_exceeds_end
+/// @param [out] output スライスの出力先
+///
+/// @returns 結果コード。エラーは
+///          \ref VOICEVOX_RESULT_START_OUT_OF_BOUNDS_ERROR
+///          、\ref VOICEVOX_RESULT_END_OUT_OF_BOUNDS_ERROR
+///          、または \ref VOICEVOX_RESULT_START_EXCEEDS_END_ERROR
+///
+/// \safety{
+/// - `output`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_audio_feature_slice}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_audio_feature_slice(
+    audio_feature: *const VoicevoxAudioFeature,
+    start_inclusive: usize,
+    end: usize,
+    end_is_inclusive: bool,
+    clamp: bool,
+    allow_start_exceeds_end: bool,
+    output: NonNull<VoicevoxAudioFeatureSlice>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    into_result_code_with_error((|| {
+        let slice = audio_feature.slice(
+            start_inclusive,
+            end,
+            end_is_inclusive,
+            clamp,
+            allow_start_exceeds_end,
+        )?;
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { output.write_unaligned(slice) };
+        Ok(())
+    })())
+}
+
+/// ある ::VoicevoxAudioFeature 上の区間。
+///
+/// この構造体は、`audio_feature`を破棄するかフィールドを編集したときのみ不正な状態になる。
+///
+/// \orig-impl{VoicevoxAudioFeatureSlice}
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct VoicevoxAudioFeatureSlice {
+    /// 元の ::VoicevoxAudioFeature 。
+    ///
+    /// \orig-impl{VoicevoxAudioFeatureSlice::audio_feature}
+    audio_feature: *const VoicevoxAudioFeature,
+    /// この ::VoicevoxAudioFeatureSlice の始端が、元の ::VoicevoxAudioFeature のどの箇所にあたるか。
+    ///
+    /// \orig-impl{VoicevoxAudioFeatureSlice::start_offset}
+    start_offset: usize,
+    end: usize,
+    end_is_inclusive: bool,
+    clamp: bool,
+    allow_start_exceeds_end: bool,
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// 与えられた ::VoicevoxAudioFeature の全体を表す ::VoicevoxAudioFeatureSlice を返す。
+///
+/// `audio_feature`は複製されずにそのまま構造体に入る。解放は不要。
+///
+/// \orig-impl{voicevox_audio_feature_slice_new}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_audio_feature_slice_new(
+    audio_feature: *const VoicevoxAudioFeature,
+    clamp: bool,
+    allow_start_exceeds_end: bool,
+) -> VoicevoxAudioFeatureSlice {
+    init_logger_once(LibMode::Pub);
+    VoicevoxAudioFeatureSlice::new(audio_feature, clamp, allow_start_exceeds_end)
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::VoicevoxAudioFeatureSlice が持つフレーム数を返す。
+///
+/// @param [in] audio_feature_slice
+/// @param [out] output フレーム数の出力先
+///
+/// @returns 結果コード。エラーは
+///          \ref VOICEVOX_RESULT_START_OUT_OF_BOUNDS_ERROR
+///          、\ref VOICEVOX_RESULT_END_OUT_OF_BOUNDS_ERROR
+///          、または \ref VOICEVOX_RESULT_START_EXCEEDS_END_ERROR
+///
+/// \safety{
+/// - `output`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_audio_feature_slice_len}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_audio_feature_slice_len(
+    audio_feature_slice: VoicevoxAudioFeatureSlice,
+    output: NonNull<usize>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    into_result_code_with_error((|| {
+        let len = audio_feature_slice.len()?;
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { output.write_unaligned(len) };
+        Ok(())
+    })())
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::voicevox_audio_feature_slice_len で取得する長さが`0`かどうかを返す。
+///
+/// @param [in] audio_feature_slice
+/// @param [out] output 長さが`0`かどうかの出力先
+///
+/// @returns 結果コード。エラーは
+///          \ref VOICEVOX_RESULT_START_OUT_OF_BOUNDS_ERROR
+///          、\ref VOICEVOX_RESULT_END_OUT_OF_BOUNDS_ERROR
+///          、または \ref VOICEVOX_RESULT_START_EXCEEDS_END_ERROR
+///
+/// \safety{
+/// - `output`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_audio_feature_slice_is_empty}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_audio_feature_slice_is_empty(
+    audio_feature_slice: VoicevoxAudioFeatureSlice,
+    output: NonNull<bool>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    into_result_code_with_error((|| {
+        let is_empty = audio_feature_slice.is_empty()?;
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { output.write_unaligned(is_empty) };
+        Ok(())
+    })())
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// 与えられた ::VoicevoxAudioFeatureSlice のサブスライスを返す。
+///
+/// `audio_feature_slice.audio_feature`は複製されずにそのまま構造体に入る。解放は不要。
+///
+/// @param [in] audio_feature_slice
+/// @param [in] start_inclusive 開始フレーム番号
+/// @param [in] end 終了フレーム番号
+/// @param [in] end_is_inclusive `end`を含むかどうか
+/// @param [in] clamp
+/// @param [in] allow_start_exceeds_end
+/// @param [out] output サブスライスの出力先
+///
+/// @returns 結果コード。エラーは
+///          \ref VOICEVOX_RESULT_START_OUT_OF_BOUNDS_ERROR
+///          、\ref VOICEVOX_RESULT_END_OUT_OF_BOUNDS_ERROR
+///          、または \ref VOICEVOX_RESULT_START_EXCEEDS_END_ERROR
+///
+/// \safety{
+/// - `output`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_audio_feature_slice_slice}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_audio_feature_slice_slice(
+    audio_feature_slice: VoicevoxAudioFeatureSlice,
+    start_inclusive: usize,
+    end: usize,
+    end_is_inclusive: bool,
+    clamp: bool,
+    allow_start_exceeds_end: bool,
+    output: NonNull<VoicevoxAudioFeatureSlice>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    into_result_code_with_error((|| {
+        let new_slice = audio_feature_slice.slice(
+            start_inclusive,
+            end,
+            end_is_inclusive,
+            clamp,
+            allow_start_exceeds_end,
+        )?;
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { output.write_unaligned(new_slice) };
+        Ok(())
+    })())
+}
+
+// FIXME: voicevox_bytes_freeをvoicevox_bytes_freeに改名
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::VoicevoxAudioFeatureSlice から、16bit PCMで音声波形を生成する。
+///
+/// ::voicevox_synthesizer_create_audio_feature の説明の通り、現時点では`AudioQuery`の`outputSamplingRate`に合わせて出力をリサンプルする。ただし次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
+///
+/// 生成されたPCMデータが`0`バイトのとき、`output_pcm_length`には`0`が、`output_pcm`には ::voicevox_empty_bytes が書き込まれる。
+///
+/// 生成した`1`バイト以上のPCMデータを解放するには ::voicevox_bytes_free を使う。
+///
+/// @param [in] synthesizer 音声シンセサイザ
+/// @param [in] audio_feature_slice 音声合成用の中間表現
+/// @param [out] output_pcm_length 出力のバイト長
+/// @param [out] output_pcm 出力先
+///
+/// @returns 結果コード
+///
+/// \safety{
+/// - `output_pcm_length`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// - `output_pcm`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_synthesizer_render}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_synthesizer_render(
+    synthesizer: *const VoicevoxSynthesizer,
+    audio_feature_slice: VoicevoxAudioFeatureSlice,
+    output_pcm_length: NonNull<usize>,
+    output_pcm: NonNull<NonNull<u8>>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    into_result_code_with_error((|| {
+        let pcm = audio_feature_slice.with_rust_api(|audio_feature_slice| {
+            synthesizer
+                .body()
+                .render(audio_feature_slice)
+                .map_err(Into::into)
+        })?;
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { U8_SLICE_OWNER.own_and_lend(pcm, output_pcm, output_pcm_length) };
+        Ok(())
+    })())
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::VoicevoxAudioFeature を<b>破棄</b>(_destruct_)する。
+///
+/// 破棄対象への他スレッドでのアクセスが存在する場合、それらがすべて終わるのを待ってから破棄する。
+///
+/// この関数の呼び出し後に破棄し終えた対象にアクセスすると、プロセスを異常終了する。
+///
+/// @param [in] audio_feature 破棄対象。nullable
+///
+/// \no-orig-impl{voicevox_audio_feature_delete}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_audio_feature_delete(audio_feature: *mut VoicevoxAudioFeature) {
+    init_logger_once(LibMode::Pub);
+    audio_feature.drop_body();
+}
+
 /// ::voicevox_synthesizer_tts のオプション。
 ///
 /// \no-orig-impl{VoicevoxTtsOptions}
@@ -1600,14 +2280,14 @@ pub struct VoicevoxTtsOptions {
 /// \no-orig-impl{voicevox_make_default_tts_options}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_make_default_tts_options() -> VoicevoxTtsOptions {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxTtsOptions::default()
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// AquesTalk風記法から音声合成を行う。
 ///
-/// 生成したWAVデータを解放するには ::voicevox_wav_free を使う。
+/// 生成したWAVデータを解放するには ::voicevox_bytes_free を使う。
 ///
 /// @param [in] synthesizer
 /// @param [in] kana AquesTalk風記法
@@ -1634,7 +2314,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_tts_from_kana(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let kana = ensure_utf8(unsafe { CStr::from_ptr(kana) })?;
@@ -1655,7 +2335,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_tts_from_kana(
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 日本語テキストから音声合成を行う。
 ///
-/// 生成したWAVデータを解放するには ::voicevox_wav_free を使う。
+/// 生成したWAVデータを解放するには ::voicevox_bytes_free を使う。
 ///
 /// ::voicevox_synthesizer_create_audio_query と ::voicevox_synthesizer_synthesis
 /// が一体になったショートハンド。詳細は[テキスト音声合成の流れ]を参照。
@@ -1687,7 +2367,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_tts(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let text = ensure_utf8(unsafe { CStr::from_ptr(text) })?;
@@ -1712,7 +2392,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_tts(
 ///
 /// [歌唱音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/song.md
 ///
-/// 生成したJSONを解放するには ::voicevox_json_free を使う。
+/// 生成したJSONを解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] score_json [`Score`型]を表すJSON
@@ -1757,7 +2437,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_audio_query(
     style_id: VoicevoxStyleId,
     output_frame_audio_query_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let score_json = unsafe { CStr::from_ptr(score_json) };
@@ -1789,7 +2469,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_audio_query(
 ///
 /// [歌唱音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/song.md
 ///
-/// 生成したJSONを解放するには ::voicevox_json_free を使う。
+/// 生成したJSONを解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] score_json [`Score`型]を表すJSON
@@ -1816,7 +2496,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_f0(
     style_id: VoicevoxStyleId,
     output_f0_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let score_json = unsafe { CStr::from_ptr(score_json) };
@@ -1846,7 +2526,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_f0(
 ///
 /// [歌唱音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/song.md
 ///
-/// 生成したJSONを解放するには ::voicevox_json_free を使う。
+/// 生成したJSONを解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] score_json [`Score`型]を表すJSON
@@ -1873,7 +2553,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_volume(
     style_id: VoicevoxStyleId,
     output_volume_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let score_json = unsafe { CStr::from_ptr(score_json) };
@@ -1903,7 +2583,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_create_sing_frame_volume(
 ///
 /// [歌唱音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/song.md
 ///
-/// 生成したWAVデータを解放するには ::voicevox_wav_free を使う。
+/// 生成したWAVデータを解放するには ::voicevox_bytes_free を使う。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] frame_audio_query_json [`FrameAudioQuery`型]を表すJSON
@@ -1941,7 +2621,7 @@ pub unsafe extern "C" fn voicevox_synthesizer_frame_synthesis(
     output_wav_length: NonNull<usize>,
     output_wav: NonNull<NonNull<u8>>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let frame_audio_query_json = unsafe { CStr::from_ptr(frame_audio_query_json) };
@@ -1959,7 +2639,45 @@ pub unsafe extern "C" fn voicevox_synthesizer_frame_synthesis(
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
-/// JSON文字列を解放する。
+/// 文字列を解放する。
+///
+/// @param [in] string 解放する文字列。nullable
+///
+/// \safety{
+/// - `string`がヌルポインタでないならば、以下のAPIで得られたポインタでなくてはいけない。
+///     - ::voicevox_audio_query_create_from_accent_phrases
+///     - ::voicevox_onnxruntime_create_supported_devices_json
+///     - ::voicevox_voice_model_file_create_metas_json
+///     - ::voicevox_open_jtalk_rc_analyze
+///     - ::voicevox_synthesizer_create_metas_json
+///     - ::voicevox_synthesizer_create_audio_query
+///     - ::voicevox_synthesizer_create_audio_query_from_kana
+///     - ::voicevox_synthesizer_create_accent_phrases
+///     - ::voicevox_synthesizer_create_accent_phrases_from_kana
+///     - ::voicevox_synthesizer_replace_mora_data
+///     - ::voicevox_synthesizer_replace_phoneme_length
+///     - ::voicevox_synthesizer_replace_mora_pitch
+///     - ::voicevox_synthesizer_create_sing_frame_audio_query
+///     - ::voicevox_synthesizer_create_sing_frame_f0
+///     - ::voicevox_synthesizer_create_sing_frame_volume
+///     - ::voicevox_user_dict_to_json
+/// - 文字列の長さは生成時より変更されていてはならない。
+/// - `string`がヌルポインタでないならば、<a href="#voicevox-core-safety">読み込みと書き込みについて有効</a>でなければならない。
+/// - `string`がヌルポインタでないならば、以後<b>ダングリングポインタ</b>(_dangling pointer_)として扱われなくてはならない。
+/// }
+///
+/// \no-orig-impl{voicevox_string_free}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_string_free(string: *mut c_char) {
+    init_logger_once(LibMode::Pub);
+    if let Some(string) = C_STRING_DROP_CHECKER.check(string) {
+        // SAFETY: The safety contract must be upheld by the caller.
+        drop(unsafe { CString::from_raw(string.as_ptr()) });
+    }
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::voicevox_string_free の別名。非推奨。
 ///
 /// @param [in] json 解放するJSON文字列。nullable
 ///
@@ -1988,34 +2706,60 @@ pub unsafe extern "C" fn voicevox_synthesizer_frame_synthesis(
 ///
 /// \no-orig-impl{voicevox_json_free}
 #[unsafe(no_mangle)]
+#[deprecated(note = "use 'voicevox_string_free' instead")]
 pub unsafe extern "C" fn voicevox_json_free(json: *mut c_char) {
-    init_logger_once();
-    if let Some(json) = C_STRING_DROP_CHECKER.check(json) {
-        // SAFETY: The safety contract must be upheld by the caller.
-        drop(unsafe { CString::from_raw(json.as_ptr()) });
-    }
+    // SAFETY: The safety contract must be upheld by the caller.
+    unsafe { deprecated_fn_impl!("voicevox_json_free", voicevox_string_free(json)) }
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
-/// WAVデータを解放する。
+/// バイト列を解放する。
+///
+/// ::voicevox_empty_bytes に対しては警告のログを出す。
+///
+/// @param [in] bytes 解放するバイト列。nullable
+///
+/// \safety{
+/// - `bytes`がヌルポインタでないならば、以下のAPIで得られたポインタでなくてはいけない。
+///     - ::voicevox_synthesizer_render
+///     - ::voicevox_synthesizer_synthesis
+///     - ::voicevox_synthesizer_tts
+///     - ::voicevox_synthesizer_tts_from_kana
+///     - ::voicevox_synthesizer_frame_synthesis
+///     - ::voicevox_wav_from_s16le
+/// - `bytes`がヌルポインタでも ::voicevox_empty_bytes でもないならば、<a href="#voicevox-core-safety">読み込みと書き込みについて有効</a>でなければならない。
+/// - `bytes`がヌルポインタでも ::voicevox_empty_bytes でもないならば、以後<b>ダングリングポインタ</b>(_dangling pointer_)として扱われなくてはならない。
+/// }
+///
+/// \no-orig-impl{voicevox_bytes_free}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_bytes_free(bytes: *mut u8) {
+    init_logger_once(LibMode::Pub);
+    U8_SLICE_OWNER.drop_for(bytes);
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::voicevox_bytes_free の別名。非推奨。
 ///
 /// @param [in] wav 解放するWAVデータ。nullable
 ///
 /// \safety{
 /// - `wav`がヌルポインタでないならば、以下のAPIで得られたポインタでなくてはいけない。
+///     - ::voicevox_synthesizer_render
 ///     - ::voicevox_synthesizer_synthesis
 ///     - ::voicevox_synthesizer_tts
 ///     - ::voicevox_synthesizer_tts_from_kana
 ///     - ::voicevox_synthesizer_frame_synthesis
-/// - `wav`がヌルポインタでないならば、<a href="#voicevox-core-safety">読み込みと書き込みについて有効</a>でなければならない。
-/// - `wav`がヌルポインタでないならば、以後<b>ダングリングポインタ</b>(_dangling pointer_)として扱われなくてはならない。
+///     - ::voicevox_wav_from_s16le
+/// - `wav`がヌルポインタでも ::voicevox_empty_bytes でもないならば、<a href="#voicevox-core-safety">読み込みと書き込みについて有効</a>でなければならない。
+/// - `wav`がヌルポインタでも ::voicevox_empty_bytes でもないならば、以後<b>ダングリングポインタ</b>(_dangling pointer_)として扱われなくてはならない。
 /// }
 ///
 /// \no-orig-impl{voicevox_wav_free}
 #[unsafe(no_mangle)]
+#[deprecated(note = "use 'voicevox_bytes_free' instead")]
 pub extern "C" fn voicevox_wav_free(wav: *mut u8) {
-    init_logger_once();
-    U8_SLICE_OWNER.drop_for(wav);
+    deprecated_fn_impl!("voicevox_wav_free", voicevox_bytes_free(wav))
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
@@ -2045,7 +2789,7 @@ pub extern "C" fn voicevox_wav_free(wav: *mut u8) {
 pub extern "C" fn voicevox_error_result_to_message(
     result_code: VoicevoxResultCode,
 ) -> *const c_char {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let message = result_code::error_result_to_message(result_code);
     C_STRING_DROP_CHECKER.blacklist(message).as_ptr()
 }
@@ -2054,7 +2798,7 @@ pub extern "C" fn voicevox_error_result_to_message(
 ///
 /// \orig-impl{VoicevoxUserDict}
 #[derive(Debug, Educe)]
-#[educe(Default(expression = "Self { _padding: MaybeUninit::uninit() }"))]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
 pub struct VoicevoxUserDict {
     _padding: MaybeUninit<[u8; 1]>,
 }
@@ -2074,7 +2818,7 @@ pub struct VoicevoxUserDictWord {
     /// 単語の種類
     word_type: VoicevoxUserDictWordType,
     /// 優先度
-    priority: u32,
+    priority: u8,
 }
 
 /// ユーザー辞書の単語の種類。
@@ -2114,13 +2858,13 @@ pub extern "C" fn voicevox_user_dict_word_make(
     pronunciation: *const c_char,
     accent_type: usize,
 ) -> VoicevoxUserDictWord {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxUserDictWord {
         surface,
         pronunciation,
         accent_type,
         word_type: DEFAULT_WORD_TYPE.into(),
-        priority: DEFAULT_PRIORITY,
+        priority: voicevox_core::UserDictWordPriority::default().get(),
     }
 }
 
@@ -2132,7 +2876,7 @@ pub extern "C" fn voicevox_user_dict_word_make(
 /// \orig-impl{voicevox_user_dict_new}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_user_dict_new() -> NonNull<VoicevoxUserDict> {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     VoicevoxUserDict::new(Default::default())
 }
 
@@ -2153,7 +2897,7 @@ pub unsafe extern "C" fn voicevox_user_dict_load(
     user_dict: *const VoicevoxUserDict,
     dict_path: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let dict_path = ensure_utf8(unsafe { CStr::from_ptr(dict_path) })?;
         user_dict.body().load(dict_path)?;
@@ -2185,7 +2929,7 @@ pub unsafe extern "C" fn voicevox_user_dict_add_word(
     word: *const VoicevoxUserDictWord,
     output_word_uuid: NonNull<[u8; 16]>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let word = unsafe { word.read_unaligned().try_into_word() }?;
@@ -2217,7 +2961,7 @@ pub unsafe extern "C" fn voicevox_user_dict_update_word(
     word_uuid: &[u8; 16],
     word: *const VoicevoxUserDictWord,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let word_uuid = Uuid::from_slice(word_uuid).map_err(CApiError::InvalidUuid)?;
         // SAFETY: The safety contract must be upheld by the caller.
@@ -2245,7 +2989,7 @@ pub extern "C" fn voicevox_user_dict_remove_word(
     user_dict: *const VoicevoxUserDict,
     word_uuid: &[u8; 16],
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         let word_uuid = Uuid::from_slice(word_uuid).map_err(CApiError::InvalidUuid)?;
         user_dict.body().remove_word(word_uuid)?;
@@ -2257,7 +3001,7 @@ pub extern "C" fn voicevox_user_dict_remove_word(
 // FIXME: infallibleなので、`char*`を戻り値にしてもよいはず
 /// ユーザー辞書の単語をJSON形式で出力する。
 ///
-/// 生成したJSON文字列を解放するには ::voicevox_json_free を使う。
+/// 生成したJSON文字列を解放するには ::voicevox_string_free を使う。
 ///
 /// @param [in] user_dict ユーザー辞書
 /// @param [out] output_json 出力先
@@ -2273,7 +3017,7 @@ pub unsafe extern "C" fn voicevox_user_dict_to_json(
     user_dict: *const VoicevoxUserDict,
     output_json: NonNull<*mut c_char>,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     let json = user_dict.body().to_json();
     let json = CString::new(json).expect("\\0を含まない文字列であることが保証されている");
     // SAFETY: The safety contract must be upheld by the caller.
@@ -2294,7 +3038,7 @@ pub extern "C" fn voicevox_user_dict_import(
     user_dict: *const VoicevoxUserDict,
     other_dict: *const VoicevoxUserDict,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         user_dict.body().import(&other_dict.body())?;
         Ok(())
@@ -2317,7 +3061,7 @@ pub unsafe extern "C" fn voicevox_user_dict_save(
     user_dict: *const VoicevoxUserDict,
     path: *const c_char,
 ) -> VoicevoxResultCode {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     into_result_code_with_error((|| {
         // SAFETY: The safety contract must be upheld by the caller.
         let path = ensure_utf8(unsafe { CStr::from_ptr(path) })?;
@@ -2338,6 +3082,6 @@ pub unsafe extern "C" fn voicevox_user_dict_save(
 /// \no-orig-impl{voicevox_user_dict_delete}
 #[unsafe(no_mangle)]
 pub extern "C" fn voicevox_user_dict_delete(user_dict: *mut VoicevoxUserDict) {
-    init_logger_once();
+    init_logger_once(LibMode::Pub);
     user_dict.drop_body();
 }

@@ -1,11 +1,14 @@
-use std::{collections::HashMap, sync::LazyLock};
+use std::{collections::HashMap, num::NonZero, sync::LazyLock};
+
+use duplicate::duplicate_item;
+use typed_floats::tf32;
 
 use super::{
     super::{
         acoustic_feature_extractor::{Consonant, NonConsonant},
         mora_mappings::MORA_KANA_TO_MORA_PHONEMES,
     },
-    AccentPhrase, Mora, ValidatedMora,
+    AccentPhrase, ValidatedAccentPhrase, ValidatedMora,
 };
 
 const UNVOICE_SYMBOL: char = '_';
@@ -19,7 +22,7 @@ const LOOP_LIMIT: usize = 300;
 #[error("入力テキストをAquesTalk風記法としてパースすることに失敗しました: {_0}")]
 pub(crate) struct KanaParseError(String);
 
-type KanaParseResult<T> = std::result::Result<T, KanaParseError>;
+type KanaParseResult<T> = Result<T, KanaParseError>;
 
 static TEXT2MORA_WITH_UNVOICE: LazyLock<HashMap<String, ValidatedMora<'static>>> =
     LazyLock::new(|| {
@@ -33,7 +36,7 @@ static TEXT2MORA_WITH_UNVOICE: LazyLock<HashMap<String, ValidatedMora<'static>>>
                     text: text.into(),
                     consonant: consonant.clone(),
                     vowel: NonConsonant::from(vowel).into(),
-                    pitch: 0.,
+                    pitch: tf32::ZERO.into(),
                 };
                 text2mora_with_unvoice.insert(UNVOICE_SYMBOL.to_string() + text, unvoice_mora);
             }
@@ -42,17 +45,17 @@ static TEXT2MORA_WITH_UNVOICE: LazyLock<HashMap<String, ValidatedMora<'static>>>
                 text: text.into(),
                 consonant,
                 vowel: NonConsonant::from(vowel).into(),
-                pitch: 0.,
+                pitch: tf32::ZERO.into(),
             };
             text2mora_with_unvoice.insert(text.to_string(), mora);
         }
         text2mora_with_unvoice
     });
 
-fn text_to_accent_phrase(phrase: &str) -> KanaParseResult<AccentPhrase> {
+fn text_to_accent_phrase(phrase: &str) -> KanaParseResult<ValidatedAccentPhrase<'static>> {
     let phrase_vec: Vec<char> = phrase.chars().collect();
-    let mut accent_index: Option<usize> = None;
-    let mut moras: Vec<Mora> = Vec::new();
+    let mut accent_index: Option<NonZero<usize>> = None;
+    let mut moras = Vec::new();
     let mut stack = String::new();
     let mut matched_text: Option<String> = None;
     let text2mora = &TEXT2MORA_WITH_UNVOICE;
@@ -72,7 +75,9 @@ fn text_to_accent_phrase(phrase: &str) -> KanaParseResult<AccentPhrase> {
                     "second accent cannot be set at an accent phrase: {phrase}"
                 )));
             }
-            accent_index = Some(moras.len());
+            accent_index = Some(
+                NonZero::new(moras.len()).expect("`index != 0`, so at least one mora should exist"),
+            );
             index += 1;
             continue;
         }
@@ -88,7 +93,7 @@ fn text_to_accent_phrase(phrase: &str) -> KanaParseResult<AccentPhrase> {
         }
         if let Some(matched_text) = matched_text.take() {
             index += matched_text.chars().count();
-            moras.push(text2mora.get(&matched_text).unwrap().clone().into());
+            moras.push(text2mora.get(&matched_text).unwrap().clone());
             stack.clear();
         } else {
             return Err(KanaParseError(format!(
@@ -104,7 +109,7 @@ fn text_to_accent_phrase(phrase: &str) -> KanaParseResult<AccentPhrase> {
             "accent not found in accent phrase: {phrase}"
         )));
     }
-    Ok(AccentPhrase {
+    Ok(ValidatedAccentPhrase {
         moras,
         accent: accent_index.unwrap(),
         pause_mora: None,
@@ -112,7 +117,7 @@ fn text_to_accent_phrase(phrase: &str) -> KanaParseResult<AccentPhrase> {
     })
 }
 
-pub(crate) fn parse_kana(text: &str) -> KanaParseResult<Vec<AccentPhrase>> {
+pub(crate) fn parse_kana(text: &str) -> KanaParseResult<Vec<ValidatedAccentPhrase<'static>>> {
     const TERMINATOR: char = '\0';
     if text.is_empty() {
         return Ok(vec![]);
@@ -128,6 +133,7 @@ pub(crate) fn parse_kana(text: &str) -> KanaParseResult<Vec<AccentPhrase>> {
                     parsed_result.len()
                 )));
             }
+            // TODO: MSRVが1.100.0になったら`str::trim_suffix`で末尾の「？」を一つ除いて検査する
             let is_interrogative = phrase.contains(WIDE_INTERROGATION_MARK);
             if is_interrogative {
                 if phrase.find(WIDE_INTERROGATION_MARK).unwrap()
@@ -142,16 +148,14 @@ pub(crate) fn parse_kana(text: &str) -> KanaParseResult<Vec<AccentPhrase>> {
             let accent_phrase = {
                 let mut accent_phrase = text_to_accent_phrase(&phrase)?;
                 if letter == PAUSE_DELIMITER {
-                    accent_phrase.set_pause_mora(Some(Mora {
-                        text: PAUSE_DELIMITER.to_string(),
+                    accent_phrase.pause_mora = Some(ValidatedMora {
+                        text: PAUSE_DELIMITER.to_string().into(),
                         consonant: None,
-                        consonant_length: None,
-                        vowel: "pau".to_string(),
-                        vowel_length: 0.,
-                        pitch: 0.,
-                    }));
+                        vowel: NonConsonant::MorablePau.into(),
+                        pitch: tf32::ZERO.into(),
+                    });
                 }
-                accent_phrase.set_is_interrogative(is_interrogative);
+                accent_phrase.is_interrogative = is_interrogative;
                 accent_phrase
             };
             parsed_result.push(accent_phrase);
@@ -163,15 +167,27 @@ pub(crate) fn parse_kana(text: &str) -> KanaParseResult<Vec<AccentPhrase>> {
     Ok(parsed_result)
 }
 
-pub(crate) fn create_kana(accent_phrases: &[AccentPhrase]) -> String {
+#[duplicate_item(
+    f T vowel_phoneme;
+    [ create_kana_from_unvalidated ] [ AccentPhrase ] [ vowel ];
+    [ create_kana_from_validated ] [ ValidatedAccentPhrase<'_> ] [ vowel.phoneme ];
+)]
+pub(crate) fn f(accent_phrases: &[T]) -> String {
     let mut text = String::new();
     for phrase in accent_phrases {
         for (index, mora) in phrase.moras.iter().enumerate() {
-            if ["A", "E", "I", "O", "U"].contains(&&*mora.vowel) {
+            if matches!(
+                mora.vowel_phoneme,
+                NonConsonant::UnvoicedVowelA
+                    | NonConsonant::UnvoicedVowelE
+                    | NonConsonant::UnvoicedVowelI
+                    | NonConsonant::UnvoicedVowelO
+                    | NonConsonant::UnvoicedVowelU
+            ) {
                 text.push(UNVOICE_SYMBOL);
             }
             text.push_str(&mora.text);
-            if index + 1 == phrase.accent {
+            if index + 1 == phrase.accent.get() {
                 text.push(ACCENT_SYMBOL);
             }
         }
@@ -255,7 +271,8 @@ mod tests {
     #[case("ァ'/_リィ'グォ/ヴョ'_ヶ")]
     fn test_create_kana(#[case] text: &str) {
         let phrases = super::parse_kana(text).unwrap();
-        let text_created = super::create_kana(&phrases);
-        assert_eq!(text, text_created);
+        assert_eq!(text, super::create_kana_from_validated(&phrases));
+        let phrases = phrases.into_iter().map(Into::into).collect::<Vec<_>>();
+        assert_eq!(text, super::create_kana_from_unvalidated(&phrases));
     }
 }

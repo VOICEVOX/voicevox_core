@@ -1,21 +1,17 @@
 use std::{
     collections::{HashMap, HashSet},
-    env,
-    ffi::{CStr, CString},
+    ffi::CString,
     mem::MaybeUninit,
     slice,
     sync::LazyLock,
 };
 
 use assert_cmd::assert::AssertResult;
-use const_format::concatcp;
 use libloading::Library;
 use serde::{Deserialize, Serialize};
 use test_util::{
     OPEN_JTALK_DIC_DIR,
-    c_api::{
-        self, CApi, VoicevoxInitializeOptions, VoicevoxLoadOnnxruntimeOptions, VoicevoxResultCode,
-    },
+    c_api::{self, CApi, VoicevoxInitializeOptions, VoicevoxResultCode},
 };
 
 use crate::{
@@ -53,32 +49,7 @@ impl assert_cdylib::TestCase for TestCase {
             unsafe { model.assume_init() }
         };
 
-        let onnxruntime = {
-            let mut onnxruntime = MaybeUninit::uninit();
-            assert_ok(unsafe {
-                // SAFETY:
-                // - A `CStr` is a valid string.
-                // - `onnxruntime` is valid for writes.
-                lib.voicevox_onnxruntime_load_once(
-                    VoicevoxLoadOnnxruntimeOptions {
-                        filename: CStr::from_bytes_with_nul(
-                            concatcp!(
-                                env::consts::DLL_PREFIX,
-                                "onnxruntime",
-                                env::consts::DLL_SUFFIX,
-                                '\0'
-                            )
-                            .as_ref(),
-                        )
-                        .expect("this ends with nul")
-                        .as_ptr(),
-                    },
-                    onnxruntime.as_mut_ptr(),
-                )
-            });
-            // SAFETY: `voicevox_onnxruntime_load_once` initializes `onnxruntime` if succeeded.
-            unsafe { onnxruntime.assume_init() }
-        };
+        let onnxruntime = super::load_onnxruntime(&lib);
 
         let openjtalk = {
             let mut openjtalk = MaybeUninit::uninit();
@@ -192,7 +163,7 @@ impl assert_cdylib::TestCase for TestCase {
             });
 
             // SAFETY: `audio_query` is valid and is no longer used.
-            unsafe { lib.voicevox_json_free(audio_query) };
+            unsafe { lib.voicevox_string_free(audio_query) };
 
             // SAFETY: `voicevox_synthesizer_synthesis` initializes `wav_length` and `wav` if
             // succeeded.
@@ -235,7 +206,7 @@ impl assert_cdylib::TestCase for TestCase {
                     )
                 });
                 // SAFETY: `accent_phrases` is valid and is no longer used.
-                unsafe { lib.voicevox_json_free(accent_phrases) };
+                unsafe { lib.voicevox_string_free(accent_phrases) };
                 // SAFETY: `voicevox_audio_query_create_from_accent_phrases` initializes
                 // `audio_query` if succeeded.
                 unsafe { audio_query.assume_init() }
@@ -260,7 +231,7 @@ impl assert_cdylib::TestCase for TestCase {
             });
 
             // SAFETY: `audio_query` is valid and is no longer used.
-            unsafe { lib.voicevox_json_free(audio_query) };
+            unsafe { lib.voicevox_string_free(audio_query) };
 
             // SAFETY: `voicevox_synthesizer_synthesis` initializes `wav_length` and `wav` if
             // succeeded.
@@ -279,6 +250,7 @@ impl assert_cdylib::TestCase for TestCase {
                 let mut accent_phrases = MaybeUninit::uninit();
                 assert_ok(unsafe {
                     // SAFETY:
+                    // - `text` is valid string.
                     // - `accent_phrases` is valid for writes.
                     lib.voicevox_open_jtalk_rc_analyze(
                         openjtalk,
@@ -304,7 +276,7 @@ impl assert_cdylib::TestCase for TestCase {
                     )
                 });
                 // SAFETY: `accent_phrases` is valid and is no longer used.
-                unsafe { lib.voicevox_json_free(accent_phrases) };
+                unsafe { lib.voicevox_string_free(accent_phrases) };
                 // SAFETY: `voicevox_synthesizer_replace_mora_data` initializes
                 // `next_accent_phrases` if succeeded.
                 unsafe { next_accent_phrases.assume_init() }
@@ -321,7 +293,7 @@ impl assert_cdylib::TestCase for TestCase {
                     )
                 });
                 // SAFETY: `accent_phrases` is valid and is no longer used.
-                unsafe { lib.voicevox_json_free(accent_phrases) };
+                unsafe { lib.voicevox_string_free(accent_phrases) };
                 // SAFETY: `voicevox_audio_query_create_from_accent_phrases` initializes
                 // `audio_query` if succeeded.
                 unsafe { audio_query.assume_init() }
@@ -346,7 +318,7 @@ impl assert_cdylib::TestCase for TestCase {
             });
 
             // SAFETY: `audio_query` is valid and is no longer used.
-            unsafe { lib.voicevox_json_free(audio_query) };
+            unsafe { lib.voicevox_string_free(audio_query) };
 
             // SAFETY: `voicevox_synthesizer_synthesis` initializes `wav_length` and `wav` if
             // succeeded.
@@ -391,8 +363,8 @@ impl assert_cdylib::TestCase for TestCase {
                     )
                 });
                 // SAFETY: `accent_phrases` is valid and is no longer used.
-                unsafe { lib.voicevox_json_free(accent_phrases) };
-                // SAFETY: `voicevox_synthesizer_replace_mora_length` initializes
+                unsafe { lib.voicevox_string_free(accent_phrases) };
+                // SAFETY: `voicevox_synthesizer_replace_phoneme_length` initializes
                 // `next_accent_phrases` if succeeded.
                 unsafe { next_accent_phrases.assume_init() }
             };
@@ -410,21 +382,24 @@ impl assert_cdylib::TestCase for TestCase {
                     )
                 });
                 // SAFETY: `accent_phrases` is valid and is no longer used.
-                unsafe { lib.voicevox_json_free(accent_phrases) };
-                // SAFETY: `voicevox_synthesizer_replace_mora_length` initializes
+                unsafe { lib.voicevox_string_free(accent_phrases) };
+                // SAFETY: `voicevox_synthesizer_replace_mora_pitch` initializes
                 // `next_accent_phrases` if succeeded.
                 unsafe { next_accent_phrases.assume_init() }
             };
             let audio_query = {
                 let mut audio_query = MaybeUninit::uninit();
                 assert_ok(unsafe {
+                    // SAFETY:
+                    // - `accent_phrases` is a valid string.
+                    // - `next_accent_phrases` is valid for writes.
                     lib.voicevox_audio_query_create_from_accent_phrases(
                         accent_phrases,
                         audio_query.as_mut_ptr(),
                     )
                 });
                 // SAFETY: `accent_phrases` is valid and is no longer used.
-                unsafe { lib.voicevox_json_free(accent_phrases) };
+                unsafe { lib.voicevox_string_free(accent_phrases) };
                 // SAFETY: `voicevox_audio_query_create_from_accent_phrases` initializes
                 // `audio_query` if succeeded.
                 unsafe { audio_query.assume_init() }
@@ -449,7 +424,7 @@ impl assert_cdylib::TestCase for TestCase {
             });
 
             // SAFETY: `audio_query` is valid and is no longer used.
-            unsafe { lib.voicevox_json_free(audio_query) };
+            unsafe { lib.voicevox_string_free(audio_query) };
 
             // SAFETY: `voicevox_synthesizer_synthesis` initializes `wav_length` and `wav` if
             // succeeded.
@@ -481,11 +456,11 @@ impl assert_cdylib::TestCase for TestCase {
         unsafe { lib.voicevox_synthesizer_delete(synthesizer) };
 
         // SAFETY: These `wav`s are valid, and are no longer used.
-        unsafe { lib.voicevox_wav_free(wav1) };
-        unsafe { lib.voicevox_wav_free(wav2) };
-        unsafe { lib.voicevox_wav_free(wav3) };
-        unsafe { lib.voicevox_wav_free(wav4) };
-        unsafe { lib.voicevox_wav_free(wav5) };
+        unsafe { lib.voicevox_bytes_free(wav1) };
+        unsafe { lib.voicevox_bytes_free(wav2) };
+        unsafe { lib.voicevox_bytes_free(wav3) };
+        unsafe { lib.voicevox_bytes_free(wav4) };
+        unsafe { lib.voicevox_bytes_free(wav5) };
 
         return Ok(());
 
@@ -499,7 +474,7 @@ impl assert_cdylib::TestCase for TestCase {
     fn assert_output(&self, output: Utf8Output) -> AssertResult {
         output
             .mask_timestamps()
-            .mask_onnxruntime_filename()
+            .mask_unix_onnxruntime_filename()
             .mask_windows_video_cards()
             .assert()
             .try_success()?

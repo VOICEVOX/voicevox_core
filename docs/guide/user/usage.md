@@ -87,7 +87,7 @@ from pprint import pprint
 from voicevox_core.blocking import Onnxruntime, OpenJtalk, Synthesizer, VoiceModelFile
 
 # 1. Synthesizerの初期化
-voicevox_onnxruntime_path = "onnxruntime/lib/" + Onnxruntime.LIB_VERSIONED_FILENAME
+voicevox_onnxruntime_path = "onnxruntime/lib/" + Onnxruntime.LIB_RECOMMENDED_VERSIONED_FILENAME
 open_jtalk_dict_dir = "dict/open_jtalk_dic_utf_8-1.11"
 synthesizer = Synthesizer(Onnxruntime.load_once(filename=voicevox_onnxruntime_path), OpenJtalk(open_jtalk_dict_dir))
 
@@ -184,6 +184,47 @@ with open("output.wav", "wb") as f:
 ```
 
 `AudioQuery`で調整できるパラメータは他にも速さ`.speed_scale`や音量`.volume_scale`、音ごとの高さ`.accent_phrases[].moras[].pitch`などがあります。詳細は[API ドキュメント](https://voicevox.github.io/voicevox_core/apis/python_api/autoapi/voicevox_core/index.html#voicevox_core.AudioQuery)で紹介しています。
+
+### ストリーミング音声合成
+
+TODO: 後で書きます。
+
+```diff
+-wav = synthesizer.synthesis(audio_query, style_id)
++stream = synthesizer.streaming_synthesis(audio_query, style_id)
++wav = bytearray(next(stream))
++for pcm in stream:
++    wav += pcm
++wav = bytes(wav)
+```
+
+```py
+# 音声合成の区切り方を細かく制御したい場合
+
+from voicevox_core import FRAME_RATE, wav_from_s16le
+
+SEGMENT_LENGTH = round(0.3 * FRAME_RATE)  # 約0.3秒
+
+feature = synthesizer.create_audio_feature(audio_query, style_id)
+pcm = bytesarray()
+for offset in range(0, len(feature), SEGMENT_LENGTH):
+    pcm += synthesizer.render(feature[offset:][:SEGMENT_LENGTH])
+wav = wav_from_s16le(
+    bytes(pcm), audio_query.output_sampling_rate, audio_query.output_stereo
+)
+```
+
+C APIにおける`streaming_synthesis`は未実装です。代わりに`create_audio_feature`と`render`が利用できます。
+
+TODO: 以下の内容を解説予定です。
+
+- `create_audio_feature`に`24000`以外の`output_sampling_rate`を与えるのは非推奨で、リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討すべきという話
+    - 現時点では`render`はリサンプルされた音声を出力するが、次の破壊的リリースでは`output_sampling_rate`を無視するようになる予定
+- 区切りを小さくするとEコア/LITTLEコアが使われやすくなる問題（[#1455](https://github.com/VOICEVOX/voicevox_core/issues/1455)）について
+- [RTF](https://www.google.com/search?q=Real%20Time%20Factor)の話
+- `StreamingSynthesis`は要素をリクエストするまで音声合成処理をしないので、ストリーミング音声再生では一工夫要るという話（[#1467](https://github.com/VOICEVOX/voicevox_core/issues/1467)）
+- Python APIの非asyncio版において、[GIL](https://www.google.com/search?q=Global%20Interpreter%20Lock)を掴みっぱなしになる問題（[#1476](https://github.com/VOICEVOX/voicevox_core/issues/1476)）について
+- ソングの方は未だ無理という話
 
 ## ユーザー辞書
 

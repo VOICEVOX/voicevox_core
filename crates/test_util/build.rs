@@ -50,8 +50,9 @@ async fn run(onnxruntime_path: &Utf8Path) -> anyhow::Result<()> {
 }
 
 fn copy_onnxruntime(src: &Utf8Path, out_dir: &Path, dist: &Utf8Path) -> io::Result<()> {
+    let file_name = src.file_name().expect("should exist");
     let dst_dir = &dist.join("lib");
-    let dst = &dst_dir.join(src.file_name().expect("should exist"));
+    let dst = &dst_dir.join(file_name);
     let stale = match fs_err::metadata(dst) {
         Ok(md) => md.modified()? < fs_err::metadata(src)?.modified()?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => true,
@@ -62,7 +63,27 @@ fn copy_onnxruntime(src: &Utf8Path, out_dir: &Path, dist: &Utf8Path) -> io::Resu
         fs_err::copy(src, dst)?;
     }
     println!("cargo:rerun-if-changed={dst}");
-    fs_err::write(out_dir.join("onnxruntime-dylib-path.txt"), dst.as_str())
+    fs_err::write(out_dir.join("onnxruntime-dylib-path.txt"), dst.as_str())?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        use std::env::consts::{DLL_PREFIX, DLL_SUFFIX};
+
+        let dst = &dst_dir.join(format!("{DLL_PREFIX}onnxruntime{DLL_SUFFIX}"));
+        match fs_err::metadata(dst) {
+            Ok(md) => {
+                if md.modified()? < fs_err::metadata(src)?.modified()? {
+                    fs_err::remove_file(dst)?;
+                } else {
+                    return Ok(());
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        fs_err::os::unix::fs::symlink(format!("./{file_name}"), dst)?;
+        println!("cargo:rerun-if-changed={dst}");
+    }
+    Ok(())
 }
 
 fn create_sample_voice_model_file(out_dir: &Utf8Path, dist: &Utf8Path) -> anyhow::Result<()> {
@@ -141,6 +162,26 @@ async fn download_open_jtalk_dict(dist: &Path) -> anyhow::Result<()> {
 
 /// テストデータのJSONを生成する。
 fn generate_example_data_json(dist: &Path) -> anyhow::Result<()> {
+    let f0_vector = Vec::from_fn(69, |frame| match frame {
+        9..24 => 5.905218,
+        37..60 => 5.565851,
+        _ => 0.,
+    });
+    let phoneme_vector = Vec::from_fn(69, |frame| {
+        let index = match frame {
+            9..13 | 37..45 => 37,
+            13..24 => 14,
+            24..30 => 35,
+            30..37 => 6,
+            45..60 => 30,
+            _ => 0,
+        };
+        let mut phoneme = [0.; 45];
+        phoneme[index] = 1.;
+        phoneme
+    })
+    .into_flattened();
+
     let test_data = typing::ExampleData {
         speaker_id: 302,
 
@@ -170,58 +211,16 @@ fn generate_example_data_json(dist: &Path) -> anyhow::Result<()> {
         decode: typing::DecodeExampleData {
             f0_length: 69,
             phoneme_size: 45,
-            f0_vector: {
-                let mut f0 = [0.; 69];
-                f0[9..24].fill(5.905218);
-                f0[37..60].fill(5.565851);
-                f0.to_vec()
-            },
-            phoneme_vector: {
-                let mut phoneme = [0.; 45 * 69];
-                let mut set_one = |index, range| {
-                    for i in range {
-                        phoneme[(i * 45 + index) as usize] = 1.;
-                    }
-                };
-                set_one(0, 0..9);
-                set_one(37, 9..13);
-                set_one(14, 13..24);
-                set_one(35, 24..30);
-                set_one(6, 30..37);
-                set_one(37, 37..45);
-                set_one(30, 45..60);
-                set_one(0, 60..69);
-                phoneme.to_vec()
-            },
+            f0_vector: f0_vector.clone(),
+            phoneme_vector: phoneme_vector.clone(),
         },
         intermediate: typing::IntermediateExampleData {
             f0_length: 69,
             phoneme_size: 45,
             feature_dim: 80,
             margin_width: 14,
-            f0_vector: {
-                let mut f0 = [0.; 69];
-                f0[9..24].fill(5.905218);
-                f0[37..60].fill(5.565851);
-                f0.to_vec()
-            },
-            phoneme_vector: {
-                let mut phoneme = [0.; 45 * 69];
-                let mut set_one = |index, range| {
-                    for i in range {
-                        phoneme[(i * 45 + index) as usize] = 1.;
-                    }
-                };
-                set_one(0, 0..9);
-                set_one(37, 9..13);
-                set_one(14, 13..24);
-                set_one(35, 24..30);
-                set_one(6, 30..37);
-                set_one(37, 37..45);
-                set_one(30, 45..60);
-                set_one(0, 60..69);
-                phoneme.to_vec()
-            },
+            f0_vector,
+            phoneme_vector,
         },
     };
 
