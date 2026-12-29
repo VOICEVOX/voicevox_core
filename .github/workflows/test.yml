@@ -152,10 +152,11 @@ jobs:
         id: strategy-matrix
         run: |
           # FIXME: `windows-2022`はテスト対象に含むべき
+          # FIXME: https://github.com/orgs/community/discussions/211885 が収まったらCIでもmacOSを動かす
           includes='[
             { "os": "windows-2022", "can_skip_in_simple_test": true },
             { "os": "windows-2025", "can_skip_in_simple_test": true },
-            { "os": "macos-15", "can_skip_in_simple_test": false },
+            { "os": "macos-15", "can_skip_in_simple_test": true },
             { "os": "macos-15-intel", "can_skip_in_simple_test": true },
             { "os": "ubuntu-22.04", "can_skip_in_simple_test": false },
             { "os": "ubuntu-24.04", "can_skip_in_simple_test": true }
@@ -231,14 +232,38 @@ jobs:
           cargo xtask update-c-header --verify
           git diff
 
+  build-and-test-strategy-matrix: # 実行対象の条件をフィルタリングする
+    needs: config
+    runs-on: ubuntu-latest
+    outputs:
+      includes: ${{ steps.strategy-matrix.outputs.includes }}
+      unix-cpp-includes: ${{ steps.strategy-matrix.outputs.unix-cpp-includes }}
+    steps:
+      - name: declare strategy matrix
+        id: strategy-matrix
+        run: |
+          # FIXME: https://github.com/orgs/community/discussions/211885 が収まったらCIでもmacOSを動かす
+          includes='[
+            { "os": "windows-latest", "can_skip_in_simple_test": false },
+            { "os": "macos-latest", "can_skip_in_simple_test": true, "unix_cpp_artifact_name": "osx-x64-cpu-cpp-shared" },
+            { "os": "ubuntu-latest", "can_skip_in_simple_test": false, "unix_cpp_artifact_name": "linux-x64-cpu-cpp-shared" }
+          ]'
+
+          is_simple_test=${{ needs.config.outputs.is-simple-test }}
+          if [ "$is_simple_test" = true ]; then
+            includes=$(jq -c '[.[] | select(.can_skip_in_simple_test == false)]' <<< "$includes")
+          fi
+          unix_cpp_includes=$(jq -c '[.[] | select(.unix_cpp_artifact_name) | {os, artifact_name: .unix_cpp_artifact_name}]' <<< "$includes")
+          includes=$(jq -c '[.[] | {os}]' <<< "$includes")
+          echo "includes=$includes" >> "$GITHUB_OUTPUT"
+          echo "unix-cpp-includes=$unix_cpp_includes" >> "$GITHUB_OUTPUT"
+
   build-and-test-rust-example:
+    needs: build-and-test-strategy-matrix
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-          - os: macos-latest
-          - os: ubuntu-latest
+        include: ${{ fromJson(needs.build-and-test-strategy-matrix.outputs.includes) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -268,14 +293,11 @@ jobs:
 
   # TODO: "build-and-test-…"にする
   build-unix-cpp-example:
+    needs: build-and-test-strategy-matrix
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-latest
-            artifact_name: osx-x64-cpu-cpp-shared
-          - os: ubuntu-latest
-            artifact_name: linux-x64-cpu-cpp-shared
+        include: ${{ fromJson(needs.build-and-test-strategy-matrix.outputs.unix-cpp-includes) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -352,13 +374,11 @@ jobs:
         run: msbuild /m /p:Configuration=${{env.BUILD_CONFIGURATION}} ${{env.SOLUTION_FILE_PATH}}
 
   build-and-test-python-api:
+    needs: build-and-test-strategy-matrix
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-          - os: macos-latest
-          - os: ubuntu-latest
+        include: ${{ fromJson(needs.build-and-test-strategy-matrix.outputs.includes) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -386,14 +406,13 @@ jobs:
           for file in ../../example/python/{talk,song}{,-asyncio}.py; do
             poetry run python "$file" ../test_util/data/model/sample.vvm --dict-dir ../test_util/data/open_jtalk_dic_utf_8-1.11 --onnxruntime "$onnxruntime"
           done
+
   build-and-test-java-api:
+    needs: build-and-test-strategy-matrix
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-          - os: macos-latest
-          - os: ubuntu-latest
+        include: ${{ fromJson(needs.build-and-test-strategy-matrix.outputs.includes) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
