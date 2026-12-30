@@ -502,7 +502,7 @@ pub(crate) fn validate_pronunciation(pronunciation: &str) -> InvalidWordResult<(
 /// カタカナの発音からモーラ数を計算する。
 fn calculate_mora_count(pronunciation: &str, accent_type: usize) -> InvalidWordResult<usize> {
     // 元実装：https://github.com/VOICEVOX/voicevox_engine/blob/39747666aa0895699e188f3fd03a0f448c9cf746/voicevox_engine/model.py#L212-L236
-    let mora_count = katakana::count_moras(pronunciation);
+    let mora_count = katakana::count_ojt_moras(pronunciation);
 
     if accent_type > mora_count {
         return Err(InvalidWordError::InvalidAccentType(

@@ -28,6 +28,52 @@
 - 正式なリサンプリング機能が備わります。正しいWAVフォーマットを出力できる範囲内で、`AudioQuery`と`FrameAudioQuery`の`output_sampling_rate`に任意の値が設定できるようになります ([#1511])。
     - 既知の問題（[#1512]）ではありますが、`output_sampling_rate`に極端に大きな値を設定するとオーバーフローにより正しくないWAVが出力されます。エンドユーザーに`output_sampling_rate`を設定させる場合はご留意ください。
     - `24000`以外の`output_sampling_rate`が設定された`AudioQuery`で`Synthesizer::create_audio_feature`を実行すると警告が出るようになります。本バージョン時点ではリサンプリングはされますが、リサンプルされた区間をつなぎ合わせると音が途切れることがあります。次の破壊的変更リリース（バージョン0.18.0）から`create_audio_feature`は`outputSamplingRate`を無視するようになる予定です。リサンプリングをしながらストリーミング音声合成を行いたいときは`streaming_synthesis`を検討してください。
+- トークのAquesTalk風記法とソングの`Note::lyric`で、以下のモーラと別表記が使えるようになります。VOICEVOX ENGINEとは異なりユーザー辞書におけるモーラ数には影響しません。例えば「クィーン」は`[クィ, ー, ン]`ではなく、引き続き`[ク, ィ, ー, ン]`という４モーラとみなされます ([#1397])。
+    - 新しいモーラ（19種類）
+        - ウゥ（`w`, `u`）
+        - キィ（`ky`, `i`）
+        - ギィ（`gy`, `i`）
+        - クィ（`kw`, `i`）
+        - クゥ（`kw`, `u`）
+        - クェ（`kw`, `e`）
+        - クォ（`kw`, `o`）
+        - グィ（`gw`, `i`）
+        - グゥ（`gw`, `u`）
+        - グェ（`gw`, `e`）
+        - グォ（`gw`, `o`）
+        - テェ（`ty`, `e`）
+        - デェ（`dy`, `e`）
+        - ニィ（`ny`, `i`）
+        - ヒィ（`hy`, `i`）
+        - ビィ（`by`, `i`）
+        - ピィ（`py`, `i`）
+        - ミィ（`my`, `i`）
+        - リィ（`ry`, `i`）
+    - 既存のモーラの別表記（24種類）
+        - ァ（`a`）
+        - ィ（`i`）
+        - ゥ（`u`）
+        - ェ（`e`）
+        - ォ（`o`）
+        - ヴャ（`by`, `a`）
+        - ヴュ（`by`, `u`）
+        - ヴョ（`by`, `o`）
+        - クァ（`kw`, `a`）
+        - グァ（`gw`, `a`）
+        - ヶ（`k`, `e`）
+        - ヂ（`j`, `i`）
+        - ヂェ（`j`, `e`）
+        - ヂャ（`j`, `a`）
+        - ヂュ（`j`, `u`）
+        - ヂョ（`j`, `o`）
+        - ヅ（`z`, `u`）
+        - ャ（`y`, `a`）
+        - ュ（`y`, `u`）
+        - ョ（`y`, `o`）
+        - ヮ（`w`, `a`）
+        - ヰ（`i`）
+        - ヱ（`e`）
+        - ヲ（`o`）
 
 ### Changed
 
@@ -1628,6 +1674,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1385]: https://github.com/VOICEVOX/voicevox_core/pull/1385
 [#1392]: https://github.com/VOICEVOX/voicevox_core/pull/1392
 [#1394]: https://github.com/VOICEVOX/voicevox_core/pull/1394
+[#1397]: https://github.com/VOICEVOX/voicevox_core/pull/1397
 [#1399]: https://github.com/VOICEVOX/voicevox_core/pull/1399
 [#1400]: https://github.com/VOICEVOX/voicevox_core/pull/1400
 [#1401]: https://github.com/VOICEVOX/voicevox_core/pull/1401
