@@ -61,462 +61,629 @@ use super::acoustic_feature_extractor::{NonPauBaseVowel, OptionalConsonant};
     }
 )]
 pub(super) enum MoraKana {
-    #[mora_mappings("v", "o")]
+    #[mora_mappings("v", "o", Minimum)]
     ヴォ,
 
-    #[mora_mappings("v", "e")]
+    #[mora_mappings("v", "e", Minimum)]
     ヴェ,
 
-    #[mora_mappings("v", "i")]
+    #[mora_mappings("v", "i", Minimum)]
     ヴィ,
 
-    #[mora_mappings("v", "a")]
+    #[mora_mappings("v", "a", Minimum)]
     ヴァ,
 
-    #[mora_mappings("v", "u")]
+    #[mora_mappings("v", "u", Minimum)]
     ヴ,
 
-    #[mora_mappings("", "N")]
+    #[mora_mappings("", "N", Minimum)]
     ン,
 
-    #[mora_mappings("w", "a")]
+    #[mora_mappings("w", "a", Minimum)]
     ワ,
 
-    #[mora_mappings("r", "o")]
+    #[mora_mappings("r", "o", Minimum)]
     ロ,
 
-    #[mora_mappings("r", "e")]
+    #[mora_mappings("r", "e", Minimum)]
     レ,
 
-    #[mora_mappings("r", "u")]
+    #[mora_mappings("r", "u", Minimum)]
     ル,
 
-    #[mora_mappings("ry", "o")]
+    #[mora_mappings("ry", "o", Minimum)]
     リョ,
 
-    #[mora_mappings("ry", "u")]
+    #[mora_mappings("ry", "u", Minimum)]
     リュ,
 
-    #[mora_mappings("ry", "a")]
+    #[mora_mappings("ry", "a", Minimum)]
     リャ,
 
-    #[mora_mappings("ry", "e")]
+    #[mora_mappings("ry", "e", Minimum)]
     リェ,
 
-    #[mora_mappings("r", "i")]
+    #[mora_mappings("ry", "i", Minimum)]
+    リィ,
+
+    #[mora_mappings("r", "i", Minimum)]
     リ,
 
-    #[mora_mappings("r", "a")]
+    #[mora_mappings("r", "a", Minimum)]
     ラ,
 
-    #[mora_mappings("y", "o")]
+    #[mora_mappings("y", "o", Minimum)]
     ヨ,
 
-    #[mora_mappings("y", "u")]
+    #[mora_mappings("y", "u", Minimum)]
     ユ,
 
-    #[mora_mappings("y", "a")]
+    #[mora_mappings("y", "a", Minimum)]
     ヤ,
 
-    #[mora_mappings("m", "o")]
+    #[mora_mappings("m", "o", Minimum)]
     モ,
 
-    #[mora_mappings("m", "e")]
+    #[mora_mappings("m", "e", Minimum)]
     メ,
 
-    #[mora_mappings("m", "u")]
+    #[mora_mappings("m", "u", Minimum)]
     ム,
 
-    #[mora_mappings("my", "o")]
+    #[mora_mappings("my", "o", Minimum)]
     ミョ,
 
-    #[mora_mappings("my", "u")]
+    #[mora_mappings("my", "u", Minimum)]
     ミュ,
 
-    #[mora_mappings("my", "a")]
+    #[mora_mappings("my", "a", Minimum)]
     ミャ,
 
-    #[mora_mappings("my", "e")]
+    #[mora_mappings("my", "e", Minimum)]
     ミェ,
 
-    #[mora_mappings("m", "i")]
+    #[mora_mappings("my", "i", Minimum)]
+    ミィ,
+
+    #[mora_mappings("m", "i", Minimum)]
     ミ,
 
-    #[mora_mappings("m", "a")]
+    #[mora_mappings("m", "a", Minimum)]
     マ,
 
-    #[mora_mappings("p", "o")]
+    #[mora_mappings("p", "o", Minimum)]
     ポ,
 
-    #[mora_mappings("b", "o")]
+    #[mora_mappings("b", "o", Minimum)]
     ボ,
 
-    #[mora_mappings("h", "o")]
+    #[mora_mappings("h", "o", Minimum)]
     ホ,
 
-    #[mora_mappings("p", "e")]
+    #[mora_mappings("p", "e", Minimum)]
     ペ,
 
-    #[mora_mappings("b", "e")]
+    #[mora_mappings("b", "e", Minimum)]
     ベ,
 
-    #[mora_mappings("h", "e")]
+    #[mora_mappings("h", "e", Minimum)]
     ヘ,
 
-    #[mora_mappings("p", "u")]
+    #[mora_mappings("p", "u", Minimum)]
     プ,
 
-    #[mora_mappings("b", "u")]
+    #[mora_mappings("b", "u", Minimum)]
     ブ,
 
-    #[mora_mappings("f", "o")]
+    #[mora_mappings("f", "o", Minimum)]
     フォ,
 
-    #[mora_mappings("f", "e")]
+    #[mora_mappings("f", "e", Minimum)]
     フェ,
 
-    #[mora_mappings("f", "i")]
+    #[mora_mappings("f", "i", Minimum)]
     フィ,
 
-    #[mora_mappings("f", "a")]
+    #[mora_mappings("f", "a", Minimum)]
     ファ,
 
-    #[mora_mappings("f", "u")]
+    #[mora_mappings("f", "u", Minimum)]
     フ,
 
-    #[mora_mappings("py", "o")]
+    #[mora_mappings("py", "o", Minimum)]
     ピョ,
 
-    #[mora_mappings("py", "u")]
+    #[mora_mappings("py", "u", Minimum)]
     ピュ,
 
-    #[mora_mappings("py", "a")]
+    #[mora_mappings("py", "a", Minimum)]
     ピャ,
 
-    #[mora_mappings("py", "e")]
+    #[mora_mappings("py", "e", Minimum)]
     ピェ,
 
-    #[mora_mappings("p", "i")]
+    #[mora_mappings("py", "i", Minimum)]
+    ピィ,
+
+    #[mora_mappings("p", "i", Minimum)]
     ピ,
 
-    #[mora_mappings("by", "o")]
+    #[mora_mappings("by", "o", Minimum)]
     ビョ,
 
-    #[mora_mappings("by", "u")]
+    #[mora_mappings("by", "u", Minimum)]
     ビュ,
 
-    #[mora_mappings("by", "a")]
+    #[mora_mappings("by", "a", Minimum)]
     ビャ,
 
-    #[mora_mappings("by", "e")]
+    #[mora_mappings("by", "e", Minimum)]
     ビェ,
 
-    #[mora_mappings("b", "i")]
+    #[mora_mappings("by", "i", Minimum)]
+    ビィ,
+
+    #[mora_mappings("b", "i", Minimum)]
     ビ,
 
-    #[mora_mappings("hy", "o")]
+    #[mora_mappings("hy", "o", Minimum)]
     ヒョ,
 
-    #[mora_mappings("hy", "u")]
+    #[mora_mappings("hy", "u", Minimum)]
     ヒュ,
 
-    #[mora_mappings("hy", "a")]
+    #[mora_mappings("hy", "a", Minimum)]
     ヒャ,
 
-    #[mora_mappings("hy", "e")]
+    #[mora_mappings("hy", "e", Minimum)]
     ヒェ,
 
-    #[mora_mappings("h", "i")]
+    #[mora_mappings("hy", "i", Minimum)]
+    ヒィ,
+
+    #[mora_mappings("h", "i", Minimum)]
     ヒ,
 
-    #[mora_mappings("p", "a")]
+    #[mora_mappings("p", "a", Minimum)]
     パ,
 
-    #[mora_mappings("b", "a")]
+    #[mora_mappings("b", "a", Minimum)]
     バ,
 
-    #[mora_mappings("h", "a")]
+    #[mora_mappings("h", "a", Minimum)]
     ハ,
 
-    #[mora_mappings("n", "o")]
+    #[mora_mappings("n", "o", Minimum)]
     ノ,
 
-    #[mora_mappings("n", "e")]
+    #[mora_mappings("n", "e", Minimum)]
     ネ,
 
-    #[mora_mappings("n", "u")]
+    #[mora_mappings("n", "u", Minimum)]
     ヌ,
 
-    #[mora_mappings("ny", "o")]
+    #[mora_mappings("ny", "o", Minimum)]
     ニョ,
 
-    #[mora_mappings("ny", "u")]
+    #[mora_mappings("ny", "u", Minimum)]
     ニュ,
 
-    #[mora_mappings("ny", "a")]
+    #[mora_mappings("ny", "a", Minimum)]
     ニャ,
 
-    #[mora_mappings("ny", "e")]
+    #[mora_mappings("ny", "e", Minimum)]
     ニェ,
 
-    #[mora_mappings("n", "i")]
+    #[mora_mappings("ny", "i", Minimum)]
+    ニィ,
+
+    #[mora_mappings("n", "i", Minimum)]
     ニ,
 
-    #[mora_mappings("n", "a")]
+    #[mora_mappings("n", "a", Minimum)]
     ナ,
 
-    #[mora_mappings("d", "u")]
+    #[mora_mappings("d", "u", Minimum)]
     ドゥ,
 
-    #[mora_mappings("d", "o")]
+    #[mora_mappings("d", "o", Minimum)]
     ド,
 
-    #[mora_mappings("t", "u")]
+    #[mora_mappings("t", "u", Minimum)]
     トゥ,
 
-    #[mora_mappings("t", "o")]
+    #[mora_mappings("t", "o", Minimum)]
     ト,
 
-    #[mora_mappings("dy", "o")]
+    #[mora_mappings("dy", "o", Minimum)]
     デョ,
 
-    #[mora_mappings("dy", "u")]
+    #[mora_mappings("dy", "u", Minimum)]
     デュ,
 
-    #[mora_mappings("dy", "a")]
+    #[mora_mappings("dy", "a", Minimum)]
     デャ,
 
-    #[mora_mappings("d", "i")]
+    #[mora_mappings("dy", "e", Minimum)]
+    デェ,
+
+    #[mora_mappings("d", "i", Minimum)]
     ディ,
 
-    #[mora_mappings("d", "e")]
+    #[mora_mappings("d", "e", Minimum)]
     デ,
 
-    #[mora_mappings("ty", "o")]
+    #[mora_mappings("ty", "o", Minimum)]
     テョ,
 
-    #[mora_mappings("ty", "u")]
+    #[mora_mappings("ty", "u", Minimum)]
     テュ,
 
-    #[mora_mappings("ty", "a")]
+    #[mora_mappings("ty", "a", Minimum)]
     テャ,
 
-    #[mora_mappings("t", "i")]
+    #[mora_mappings("ty", "e", Minimum)]
+    テェ,
+
+    #[mora_mappings("t", "i", Minimum)]
     ティ,
 
-    #[mora_mappings("t", "e")]
+    #[mora_mappings("t", "e", Minimum)]
     テ,
 
-    #[mora_mappings("ts", "o")]
+    #[mora_mappings("ts", "o", Minimum)]
     ツォ,
 
-    #[mora_mappings("ts", "e")]
+    #[mora_mappings("ts", "e", Minimum)]
     ツェ,
 
-    #[mora_mappings("ts", "i")]
+    #[mora_mappings("ts", "i", Minimum)]
     ツィ,
 
-    #[mora_mappings("ts", "a")]
+    #[mora_mappings("ts", "a", Minimum)]
     ツァ,
 
-    #[mora_mappings("ts", "u")]
+    #[mora_mappings("ts", "u", Minimum)]
     ツ,
 
-    #[mora_mappings("", "cl")]
+    #[mora_mappings("", "cl", Minimum)]
     ッ,
 
-    #[mora_mappings("ch", "o")]
+    #[mora_mappings("ch", "o", Minimum)]
     チョ,
 
-    #[mora_mappings("ch", "u")]
+    #[mora_mappings("ch", "u", Minimum)]
     チュ,
 
-    #[mora_mappings("ch", "a")]
+    #[mora_mappings("ch", "a", Minimum)]
     チャ,
 
-    #[mora_mappings("ch", "e")]
+    #[mora_mappings("ch", "e", Minimum)]
     チェ,
 
-    #[mora_mappings("ch", "i")]
+    #[mora_mappings("ch", "i", Minimum)]
     チ,
 
-    #[mora_mappings("d", "a")]
+    #[mora_mappings("d", "a", Minimum)]
     ダ,
 
-    #[mora_mappings("t", "a")]
+    #[mora_mappings("t", "a", Minimum)]
     タ,
 
-    #[mora_mappings("z", "o")]
+    #[mora_mappings("z", "o", Minimum)]
     ゾ,
 
-    #[mora_mappings("s", "o")]
+    #[mora_mappings("s", "o", Minimum)]
     ソ,
 
-    #[mora_mappings("z", "e")]
+    #[mora_mappings("z", "e", Minimum)]
     ゼ,
 
-    #[mora_mappings("s", "e")]
+    #[mora_mappings("s", "e", Minimum)]
     セ,
 
-    #[mora_mappings("z", "i")]
+    #[mora_mappings("z", "i", Minimum)]
     ズィ,
 
-    #[mora_mappings("z", "u")]
+    #[mora_mappings("z", "u", Minimum)]
     ズ,
 
-    #[mora_mappings("s", "i")]
+    #[mora_mappings("s", "i", Minimum)]
     スィ,
 
-    #[mora_mappings("s", "u")]
+    #[mora_mappings("s", "u", Minimum)]
     ス,
 
-    #[mora_mappings("j", "o")]
+    #[mora_mappings("j", "o", Minimum)]
     ジョ,
 
-    #[mora_mappings("j", "u")]
+    #[mora_mappings("j", "u", Minimum)]
     ジュ,
 
-    #[mora_mappings("j", "a")]
+    #[mora_mappings("j", "a", Minimum)]
     ジャ,
 
-    #[mora_mappings("j", "e")]
+    #[mora_mappings("j", "e", Minimum)]
     ジェ,
 
-    #[mora_mappings("j", "i")]
+    #[mora_mappings("j", "i", Minimum)]
     ジ,
 
-    #[mora_mappings("sh", "o")]
+    #[mora_mappings("sh", "o", Minimum)]
     ショ,
 
-    #[mora_mappings("sh", "u")]
+    #[mora_mappings("sh", "u", Minimum)]
     シュ,
 
-    #[mora_mappings("sh", "a")]
+    #[mora_mappings("sh", "a", Minimum)]
     シャ,
 
-    #[mora_mappings("sh", "e")]
+    #[mora_mappings("sh", "e", Minimum)]
     シェ,
 
-    #[mora_mappings("sh", "i")]
+    #[mora_mappings("sh", "i", Minimum)]
     シ,
 
-    #[mora_mappings("z", "a")]
+    #[mora_mappings("z", "a", Minimum)]
     ザ,
 
-    #[mora_mappings("s", "a")]
+    #[mora_mappings("s", "a", Minimum)]
     サ,
 
-    #[mora_mappings("g", "o")]
+    #[mora_mappings("g", "o", Minimum)]
     ゴ,
 
-    #[mora_mappings("k", "o")]
+    #[mora_mappings("k", "o", Minimum)]
     コ,
 
-    #[mora_mappings("g", "e")]
+    #[mora_mappings("g", "e", Minimum)]
     ゲ,
 
-    #[mora_mappings("k", "e")]
+    #[mora_mappings("k", "e", Minimum)]
     ケ,
 
-    #[mora_mappings("gw", "a")]
+    #[mora_mappings("gw", "a", Minimum)]
     グヮ,
 
-    #[mora_mappings("g", "u")]
+    #[mora_mappings("gw", "o", Minimum)]
+    グォ,
+
+    #[mora_mappings("gw", "e", Minimum)]
+    グェ,
+
+    #[mora_mappings("gw", "u", Minimum)]
+    グゥ,
+
+    #[mora_mappings("gw", "i", Minimum)]
+    グィ,
+
+    #[mora_mappings("g", "u", Minimum)]
     グ,
 
-    #[mora_mappings("kw", "a")]
+    #[mora_mappings("kw", "a", Minimum)]
     クヮ,
 
-    #[mora_mappings("k", "u")]
+    #[mora_mappings("kw", "o", Minimum)]
+    クォ,
+
+    #[mora_mappings("kw", "e", Minimum)]
+    クェ,
+
+    #[mora_mappings("kw", "u", Minimum)]
+    クゥ,
+
+    #[mora_mappings("kw", "i", Minimum)]
+    クィ,
+
+    #[mora_mappings("k", "u", Minimum)]
     ク,
 
-    #[mora_mappings("gy", "o")]
+    #[mora_mappings("gy", "o", Minimum)]
     ギョ,
 
-    #[mora_mappings("gy", "u")]
+    #[mora_mappings("gy", "u", Minimum)]
     ギュ,
 
-    #[mora_mappings("gy", "a")]
+    #[mora_mappings("gy", "a", Minimum)]
     ギャ,
 
-    #[mora_mappings("gy", "e")]
+    #[mora_mappings("gy", "e", Minimum)]
     ギェ,
 
-    #[mora_mappings("g", "i")]
+    #[mora_mappings("gy", "i", Minimum)]
+    ギィ,
+
+    #[mora_mappings("g", "i", Minimum)]
     ギ,
 
-    #[mora_mappings("ky", "o")]
+    #[mora_mappings("ky", "o", Minimum)]
     キョ,
 
-    #[mora_mappings("ky", "u")]
+    #[mora_mappings("ky", "u", Minimum)]
     キュ,
 
-    #[mora_mappings("ky", "a")]
+    #[mora_mappings("ky", "a", Minimum)]
     キャ,
 
-    #[mora_mappings("ky", "e")]
+    #[mora_mappings("ky", "e", Minimum)]
     キェ,
 
-    #[mora_mappings("k", "i")]
+    #[mora_mappings("ky", "i", Minimum)]
+    キィ,
+
+    #[mora_mappings("k", "i", Minimum)]
     キ,
 
-    #[mora_mappings("g", "a")]
+    #[mora_mappings("g", "a", Minimum)]
     ガ,
 
-    #[mora_mappings("k", "a")]
+    #[mora_mappings("k", "a", Minimum)]
     カ,
 
-    #[mora_mappings("", "o")]
+    #[mora_mappings("", "o", Minimum)]
     オ,
 
-    #[mora_mappings("", "e")]
+    #[mora_mappings("", "e", Minimum)]
     エ,
 
-    #[mora_mappings("w", "o")]
+    #[mora_mappings("w", "o", Minimum)]
     ウォ,
 
-    #[mora_mappings("w", "e")]
+    #[mora_mappings("w", "e", Minimum)]
     ウェ,
 
-    #[mora_mappings("w", "i")]
+    #[mora_mappings("w", "u", Minimum)]
+    ウゥ,
+
+    #[mora_mappings("w", "i", Minimum)]
     ウィ,
 
-    #[mora_mappings("", "u")]
+    #[mora_mappings("", "u", Minimum)]
     ウ,
 
-    #[mora_mappings("y", "e")]
+    #[mora_mappings("y", "e", Minimum)]
     イェ,
 
-    #[mora_mappings("", "i")]
+    #[mora_mappings("", "i", Minimum)]
     イ,
 
-    #[mora_mappings("", "a")]
+    #[mora_mappings("", "a", Minimum)]
     ア,
+
+    #[mora_mappings("by", "o", Additional)]
+    ヴョ,
+
+    #[mora_mappings("by", "u", Additional)]
+    ヴュ,
+
+    #[mora_mappings("by", "a", Additional)]
+    ヴャ,
+
+    #[mora_mappings("", "o", Additional)]
+    ヲ,
+
+    #[mora_mappings("", "e", Additional)]
+    ヱ,
+
+    #[mora_mappings("", "i", Additional)]
+    ヰ,
+
+    #[mora_mappings("w", "a", Additional)]
+    ヮ,
+
+    #[mora_mappings("y", "o", Additional)]
+    ョ,
+
+    #[mora_mappings("y", "u", Additional)]
+    ュ,
+
+    #[mora_mappings("z", "u", Additional)]
+    ヅ,
+
+    #[mora_mappings("j", "o", Additional)]
+    ヂョ,
+
+    #[mora_mappings("j", "u", Additional)]
+    ヂュ,
+
+    #[mora_mappings("j", "a", Additional)]
+    ヂャ,
+
+    #[mora_mappings("j", "e", Additional)]
+    ヂェ,
+
+    #[mora_mappings("j", "i", Additional)]
+    ヂ,
+
+    #[mora_mappings("gw", "a", Additional)]
+    グァ,
+
+    #[mora_mappings("kw", "a", Additional)]
+    クァ,
+
+    #[mora_mappings("k", "e", Additional)]
+    ヶ,
+
+    #[mora_mappings("y", "a", Additional)]
+    ャ,
+
+    #[mora_mappings("", "o", Additional)]
+    ォ,
+
+    #[mora_mappings("", "e", Additional)]
+    ェ,
+
+    #[mora_mappings("", "u", Additional)]
+    ゥ,
+
+    #[mora_mappings("", "i", Additional)]
+    ィ,
+
+    #[mora_mappings("", "a", Additional)]
+    ァ,
 }
 
-const _: () = assert!(MoraKana::COUNT == 144);
+const _: () = assert!(MoraKana::COUNT == 187);
+const _: () = assert!(MORA_PHONEMES_TO_MORA_KANA.len() < MoraKana::COUNT);
+const _: () = assert!(MORA_KANA_TO_MORA_PHONEMES.len() == MoraKana::COUNT);
+
+impl MoraKana {
+    /// 同じ音素に対応する`Minimum`の表記を返す。
+    pub(super) fn canonical(self) -> Self {
+        let (consonant, vowel) = MORA_KANA_TO_MORA_PHONEMES[self];
+        let consonant = <&str>::from(consonant);
+        let vowel = <&str>::from(vowel);
+        MORA_PHONEMES_TO_MORA_KANA[&format!("{consonant}{vowel}")]
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
-    use strum::EnumCount as _;
 
-    use super::{MORA_KANA_TO_MORA_PHONEMES, MORA_PHONEMES_TO_MORA_KANA, MoraKana};
-
-    #[test]
-    fn mora_phonemes_to_mora_kana_has_the_same_length_as_mora_kana() {
-        assert_eq!(MoraKana::COUNT, MORA_PHONEMES_TO_MORA_KANA.len());
-    }
+    use super::MORA_KANA_TO_MORA_PHONEMES;
 
     #[test]
-    fn mappings_work() {
-        for (mora_kana, &(consonant, vowel)) in &MORA_KANA_TO_MORA_PHONEMES {
-            let consonant = <&str>::from(consonant);
-            let vowel = <&str>::from(vowel);
-            assert_eq!(
-                mora_kana,
-                MORA_PHONEMES_TO_MORA_KANA[&format!("{consonant}{vowel}")]
-            );
+    fn every_mora_kana_maps_to_a_canonical_mora_kana() {
+        let mut aliases = Vec::new();
+
+        for (mora_kana, &phonemes) in &MORA_KANA_TO_MORA_PHONEMES {
+            let canonical = mora_kana.canonical();
+
+            assert_eq!(phonemes, MORA_KANA_TO_MORA_PHONEMES[canonical]);
+            if mora_kana != canonical {
+                aliases.push((<&str>::from(mora_kana), <&str>::from(canonical)));
+            }
         }
+
+        assert_eq!(
+            [
+                ("ヴョ", "ビョ"),
+                ("ヴュ", "ビュ"),
+                ("ヴャ", "ビャ"),
+                ("ヲ", "オ"),
+                ("ヱ", "エ"),
+                ("ヰ", "イ"),
+                ("ヮ", "ワ"),
+                ("ョ", "ヨ"),
+                ("ュ", "ユ"),
+                ("ヅ", "ズ"),
+                ("ヂョ", "ジョ"),
+                ("ヂュ", "ジュ"),
+                ("ヂャ", "ジャ"),
+                ("ヂェ", "ジェ"),
+                ("ヂ", "ジ"),
+                ("グァ", "グヮ"),
+                ("クァ", "クヮ"),
+                ("ヶ", "ケ"),
+                ("ャ", "ヤ"),
+                ("ォ", "オ"),
+                ("ェ", "エ"),
+                ("ゥ", "ウ"),
+                ("ィ", "イ"),
+                ("ァ", "ア"),
+            ],
+            aliases.as_slice(),
+        );
     }
 }

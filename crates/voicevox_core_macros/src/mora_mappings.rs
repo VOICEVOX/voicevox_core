@@ -26,18 +26,20 @@ pub(crate) fn derive_mora_mappings(input: &DeriveInput) -> syn::Result<proc_macr
         .into_iter()
         .map(|(attrs, mora_kana_variant)| {
             let attr = find_attr(attrs)?;
-            let VariantAttrs {
-                consonant, vowel, ..
-            } = attr.parse_args()?;
-            Ok((mora_kana_variant, attr.span(), consonant, vowel))
+            let attrs = attr.parse_args::<VariantAttrs>()?;
+            Ok((mora_kana_variant, attr.span(), attrs))
         })
         .collect::<syn::Result<Vec<_>>>()?;
 
     mora_phonemes_to_mora_kana.expr = {
         let variants = variants
             .iter()
-            .map(|(mora_kana_variant, attr_span, consonant, vowel)| {
-                let key = LitStr::new(&(consonant.value() + &vowel.value()), *attr_span);
+            .filter(|(_, _, attrs)| attrs.kind == MappingKind::Minimum)
+            .map(|(mora_kana_variant, attr_span, attrs)| {
+                let key = LitStr::new(
+                    &(attrs.consonant.value() + &attrs.vowel.value()),
+                    *attr_span,
+                );
                 quote!(#key => #mora_kana_ty::#mora_kana_variant)
             });
         Box::new(syn::parse2(quote! {
@@ -48,7 +50,8 @@ pub(crate) fn derive_mora_mappings(input: &DeriveInput) -> syn::Result<proc_macr
     };
 
     mora_kana_to_mora_phonemes.expr = {
-        let values = variants.iter().map(|(_, _, consonant, vowel)| {
+        let values = variants.iter().map(|(_, _, attrs)| {
+            let VariantAttrs { consonant, vowel, .. } = attrs;
             quote! {
                 (
                     crate::engine::acoustic_feature_extractor::convert::optional_consonant!(#consonant),
@@ -102,8 +105,32 @@ pub(crate) fn derive_mora_mappings(input: &DeriveInput) -> syn::Result<proc_macr
     #[derive(Parse)]
     struct VariantAttrs {
         consonant: LitStr,
-        _comma: Token![,],
+        _comma1: Token![,],
         vowel: LitStr,
+        _comma2: Token![,],
+        kind: MappingKind,
+    }
+
+    #[derive(PartialEq)]
+    enum MappingKind {
+        Minimum,
+        Additional,
+    }
+
+    impl Parse for MappingKind {
+        fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+            let ident = input.parse::<syn::Ident>()?;
+            if ident == "Minimum" {
+                Ok(Self::Minimum)
+            } else if ident == "Additional" {
+                Ok(Self::Additional)
+            } else {
+                Err(syn::Error::new(
+                    ident.span(),
+                    "expected `Minimum` or `Additional`",
+                ))
+            }
+        }
     }
 
     fn find_attr(attrs: &[Attribute]) -> syn::Result<&Attribute> {
