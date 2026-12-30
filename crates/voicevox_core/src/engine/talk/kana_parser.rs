@@ -6,7 +6,7 @@ use typed_floats::tf32;
 use super::{
     super::{
         acoustic_feature_extractor::{Consonant, NonConsonant},
-        mora_mappings::MORA_KANA_TO_MORA_PHONEMES,
+        mora_mappings::{MORA_KANA_TO_MORA_PHONEMES, MoraKana},
     },
     AccentPhrase, ValidatedAccentPhrase, ValidatedMora,
 };
@@ -175,7 +175,9 @@ pub(crate) fn parse_kana(text: &str) -> KanaParseResult<Vec<ValidatedAccentPhras
 pub(crate) fn f(accent_phrases: &[T]) -> String {
     let mut text = String::new();
     for phrase in accent_phrases {
+        let mut prev_mora_start = text.len();
         for (index, mora) in phrase.moras.iter().enumerate() {
+            let mora_start = text.len();
             if matches!(
                 mora.vowel_phoneme,
                 NonConsonant::UnvoicedVowelA
@@ -187,6 +189,18 @@ pub(crate) fn f(accent_phrases: &[T]) -> String {
                 text.push(UNVOICE_SYMBOL);
             }
             text.push_str(&mora.text);
+
+            // 「ク'ァ」のアクセントを移動したとき、最長一致で「クァ」1モーラに
+            // ならないよう「クア'」と書く。間に「'」や「_」があれば元の表記を保つ。
+            if prev_mora_start < mora_start
+                && TEXT2MORA_WITH_UNVOICE.contains_key(&text[prev_mora_start..])
+                && let Ok(kana) = mora.text.parse::<MoraKana>()
+            {
+                text.truncate(mora_start);
+                text.push_str(kana.canonical().into());
+            }
+            prev_mora_start = mora_start;
+
             if index + 1 == phrase.accent.get() {
                 text.push(ACCENT_SYMBOL);
             }
@@ -269,10 +283,39 @@ mod tests {
     #[rstest]
     #[case("アンドロ'イドワ、デンキ'/ヒ'_ツジノ/ユメ'オ/ミ'ルカ？")]
     #[case("ァ'/_リィ'グォ/ヴョ'_ヶ")]
+    #[case("ク'ァ/クァ'/ク_ァ'/クヮ'、ァ'")]
     fn test_create_kana(#[case] text: &str) {
         let phrases = super::parse_kana(text).unwrap();
         assert_eq!(text, super::create_kana_from_validated(&phrases));
         let phrases = phrases.into_iter().map(Into::into).collect::<Vec<_>>();
         assert_eq!(text, super::create_kana_from_unvalidated(&phrases));
+    }
+
+    #[rstest]
+    #[case("ク'ァ", "クア'")]
+    #[case("_キ'ャ", "_キヤ'")]
+    #[case("ヴ'ュ", "ヴユ'")]
+    #[case("ヂ'ョ", "ヂヨ'")]
+    #[case("グ'ヮ", "グワ'")]
+    #[case("ク'ィェ", "クイエ'")]
+    #[case("ウ'ゥォ", "ウウオ'")]
+    #[case("ア'ァ", "アァ'")]
+    #[case("ク'_ァ", "ク_ァ'")]
+    fn moving_accent_preserves_mora_boundaries(#[case] input: &str, #[case] expected: &str) {
+        let mut phrases = super::parse_kana(input).unwrap();
+        phrases[0].accent = phrases[0].moras.len().try_into().unwrap();
+
+        let kana = super::create_kana_from_validated(&phrases);
+        assert_eq!(expected, kana);
+        let reparsed = super::parse_kana(&kana).unwrap();
+        assert_eq!(phrases[0].accent, reparsed[0].accent);
+        for (before, after) in itertools::zip_eq(&phrases[0].moras, &reparsed[0].moras) {
+            assert_eq!(before.consonant, after.consonant);
+            assert_eq!(before.vowel, after.vowel);
+        }
+
+        let query =
+            crate::AudioQuery::from_accent_phrases(phrases.into_iter().map(Into::into).collect());
+        assert_eq!(Some(expected), query.kana.as_deref());
     }
 }

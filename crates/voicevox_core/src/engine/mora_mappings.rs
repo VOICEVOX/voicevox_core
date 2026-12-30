@@ -627,25 +627,30 @@ const _: () = assert!(MoraKana::COUNT == 187);
 const _: () = assert!(MORA_PHONEMES_TO_MORA_KANA.len() < MoraKana::COUNT);
 const _: () = assert!(MORA_KANA_TO_MORA_PHONEMES.len() == MoraKana::COUNT);
 
+impl MoraKana {
+    /// 同じ音素に対応する`Minimum`の表記を返す。
+    pub(super) fn canonical(self) -> Self {
+        let (consonant, vowel) = MORA_KANA_TO_MORA_PHONEMES[self];
+        let consonant = <&str>::from(consonant);
+        let vowel = <&str>::from(vowel);
+        MORA_PHONEMES_TO_MORA_KANA[&format!("{consonant}{vowel}")]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
 
-    use super::{MORA_KANA_TO_MORA_PHONEMES, MORA_PHONEMES_TO_MORA_KANA};
+    use super::MORA_KANA_TO_MORA_PHONEMES;
 
     #[test]
     fn every_mora_kana_maps_to_a_canonical_mora_kana() {
         let mut aliases = Vec::new();
 
-        for (mora_kana, &(consonant, vowel)) in &MORA_KANA_TO_MORA_PHONEMES {
-            let consonant = <&str>::from(consonant);
-            let vowel = <&str>::from(vowel);
-            let canonical = MORA_PHONEMES_TO_MORA_KANA[&format!("{consonant}{vowel}")];
+        for (mora_kana, &phonemes) in &MORA_KANA_TO_MORA_PHONEMES {
+            let canonical = mora_kana.canonical();
 
-            assert_eq!(
-                MORA_KANA_TO_MORA_PHONEMES[mora_kana],
-                MORA_KANA_TO_MORA_PHONEMES[canonical],
-            );
+            assert_eq!(phonemes, MORA_KANA_TO_MORA_PHONEMES[canonical]);
             if mora_kana != canonical {
                 aliases.push((<&str>::from(mora_kana), <&str>::from(canonical)));
             }
