@@ -14,12 +14,11 @@
 use std::{
     ffi::CStr,
     fmt::{Debug, Display},
-    mem,
     sync::{Arc, LazyLock},
     vec,
 };
 
-use anyhow::{Context as _, bail, ensure};
+use anyhow::{Context as _, anyhow, bail, ensure};
 use duplicate::duplicate_item;
 use ndarray::{Array, Dimension};
 use ort::{
@@ -48,6 +47,7 @@ static SINGLETON: once_cell::sync::OnceCell<Inner> = once_cell::sync::OnceCell::
 
 #[derive(Debug)]
 struct Inner {
+    env: Environment,
     #[cfg(feature = "load-onnxruntime")]
     _lib: libloading::Library,
 }
@@ -79,7 +79,7 @@ impl Inner {
                 assert!(!api_base.is_null() && api_base.is_aligned());
                 let api_base = unsafe { &*api_base };
 
-                setup(
+                let env = setup(
                     api_base,
                     #[cfg(windows)]
                     TargetLibOnnxruntimeInfo { dll: &lib },
@@ -87,7 +87,7 @@ impl Inner {
                     TargetLibOnnxruntimeInfo { filename },
                 )?;
 
-                Ok(Self { _lib: lib })
+                Ok(Self { env, _lib: lib })
             })
             .map_err(|source| {
                 ErrorRepr::InitInferenceRuntime {
@@ -110,14 +110,14 @@ impl Inner {
                 assert!(!api_base.is_null() && api_base.is_aligned());
                 let api_base = unsafe { &*api_base };
 
-                setup(
+                let env = setup(
                     api_base,
                     TargetLibOnnxruntimeInfo {
                         _marker: PhantomData,
                     },
                 )?;
 
-                Ok(Self {})
+                Ok(Self { env })
             })
             .map_err(|source| {
                 ErrorRepr::InitInferenceRuntime {
@@ -132,7 +132,7 @@ impl Inner {
 fn setup(
     api_base: &ort::sys::OrtApiBase,
     lib_info: TargetLibOnnxruntimeInfo<'_>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Environment> {
     const EXPECTED_MAJOR_VERSION: u64 = 1;
 
     // SAFETY: `GetVersionString` should require no preconditions,
@@ -184,18 +184,16 @@ fn setup(
         warn!("`ort::set_api` already executed");
     }
 
-    let configured = ort::init().with_name(env!("CARGO_PKG_NAME")).commit();
-    if !configured {
-        warn!("`ort::environment::EnvironmentBuilder` was already configured");
-    }
+    let builder = ort::init().with_name(env!("CARGO_PKG_NAME"));
 
-    let env = Environment::current()?;
+    #[cfg(target_os = "emscripten")]
+    let builder = builder.with_global_thread_pool(
+        ort::environment::GlobalThreadPoolOptions::default()
+            .with_intra_threads(1 /* TODO: Replace */)?
+            .with_inter_threads(1)?,
+    );
 
-    // `Environment`の数がゼロだとC API側で謎のdouble freeが起きてSEGVするため、プロセスの終了までゼロにならないようワークアラウンド。
-    // TODO: このワークアラウンドによる microsoft/onnxruntime#24579 の可能性が否定しきれないため要調査。
-    mem::forget(env);
-
-    Ok(())
+    Ok(builder.build()?)
 }
 
 #[derive(Clone, Copy)]
@@ -232,7 +230,7 @@ impl TargetLibOnnxruntimeInfo<'_> {
 }
 
 impl InferenceRuntime for self::blocking::Onnxruntime {
-    type Session = async_lock::Mutex<ort::session::Session>; // WASMでは`ort`を利用しないので、ここはasync-lockを用いてよいはず
+    type Session = async_lock::Mutex<ort::session::Session>;
     type RunContext = OnnxruntimeRunContext;
 
     const DISPLAY_NAME: &'static str = if cfg!(feature = "load-onnxruntime") {
@@ -245,9 +243,9 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
 
     fn supported_devices(&self) -> crate::Result<SupportedDevices> {
         (|| {
-            let cpu = ep::CPU::default().is_available()?;
-            let cuda = ep::CUDA::default().is_available()?;
-            let dml = ep::DirectML::default().is_available()?;
+            let cpu = ep::CPU::is_available()?;
+            let cuda = ep::CUDA::is_available()?;
+            let dml = ep::DirectML::is_available()?;
 
             ensure!(cpu, "missing `CPUExecutionProvider`");
 
@@ -262,7 +260,8 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
     }
 
     fn test_gpu(&self, gpu: GpuSpec) -> anyhow::Result<()> {
-        let sess_builder = &mut ort::session::builder::SessionBuilder::new()?;
+        let env = &Inner::get().expect("Onnxruntime is initialized").env;
+        let sess_builder = &mut ort::session::builder::SessionBuilder::new(env)?;
         match gpu {
             GpuSpec::Cuda => ep::CUDA::default()
                 .with_conv_algorithm_search(ConvAlgorithmSearch::Heuristic)
@@ -284,7 +283,8 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
         static IS_VOICEVOX_ONNXRUNTIME: LazyLock<bool> =
             LazyLock::new(|| ort::info().starts_with("VOICEVOX ORT Build Info: "));
 
-        let mut builder = ort::session::Session::builder()?
+        let env = &Inner::get().expect("Onnxruntime is initialized").env;
+        let mut builder = ort::session::Session::builder(env)?
             .with_optimization_level(GraphOptimizationLevel::Level1)
             .map_err(ort::Error::<()>::from)?
             .with_intra_threads(options.cpu_num_threads.into())
@@ -388,13 +388,32 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
     fn run_blocking(
         OnnxruntimeRunContext { sess, inputs }: Self::RunContext,
     ) -> anyhow::Result<Vec<OutputTensor>> {
-        extract_outputs(&sess.lock_blocking().run(inputs)?)
+        #[cfg(target_os = "emscripten")]
+        let mut sess = sess
+            .try_lock()
+            .ok_or_else(|| anyhow!("the ONNX Runtime session is already locked"))?;
+
+        #[cfg(not(target_os = "emscripten"))]
+        let mut sess = sess.lock_blocking();
+
+        extract_outputs(&sess.run(inputs)?)
     }
 
     async fn run_async(
         OnnxruntimeRunContext { sess, inputs }: Self::RunContext,
         cancellable: bool,
     ) -> anyhow::Result<Vec<OutputTensor>> {
+        #[cfg(target_os = "emscripten")]
+        {
+            let mut sess = sess.lock().await;
+            if cancellable {
+                extract_outputs(&sess.run_with_options(inputs, &RunOptions::new()?)?)
+            } else {
+                extract_outputs(&sess.run(inputs)?)
+            }
+        }
+
+        #[cfg(not(target_os = "emscripten"))]
         if cancellable {
             extract_outputs(
                 &sess
