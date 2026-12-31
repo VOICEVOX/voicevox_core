@@ -44,9 +44,20 @@ public final class VoiceModelFile implements Closeable {
    */
   @Nonnull public final CharacterMeta[] metas;
 
+  /**
+   * 音声のサンプリングレート。
+   *
+   * <p>将来的には{@link jp.hiroshiba.voicevoxcore.StyleMeta}が持つようになる予定。仕様は<a
+   * href="https://github.com/VOICEVOX/voicevox_project/issues/105">VOICEVOX/voicevox_project#105</a>にて策定中。
+   *
+   * <p>{@link #close}の後でも利用可能。
+   */
+  public final int samplingRate;
+
   public VoiceModelFile(String modelPath) {
     rsOpen(modelPath);
     id = rsGetId();
+    samplingRate = rsGetSamplingRate();
     String metasJson = rsGetMetasJson();
     GsonBuilder gsonBuilder = new GsonBuilder();
     gsonBuilder.registerTypeAdapter(StyleType.class, new StyleType.Deserializer());
@@ -81,6 +92,8 @@ public final class VoiceModelFile implements Closeable {
 
   @Nonnull
   private native String rsGetMetasJson();
+
+  private native int rsGetSamplingRate();
 
   private native void rsClose();
 

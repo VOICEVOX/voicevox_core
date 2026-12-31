@@ -65,7 +65,7 @@ ort = { workspace = true, features = ["std", "ndarray", "tracing", "api-17", "al
 ouroboros.workspace = true
 pastey.workspace = true
 phf = { workspace = true, features = ["macros"] }
-rand = { workspace = true, default-features = false }
+rand = { workspace = true, features = ["sys_rng"] }
 rand_chacha.workspace = true
 rand_core = { workspace = true, default-features = false }
 rand_distr = { workspace = true, features = ["std_math"] }
@@ -92,6 +92,7 @@ voicevox_core_macros.workspace = true
 clap = { workspace = true, features = ["derive"] }
 const_format.workspace = true
 divan.workspace = true
+fs-err.workspace = true
 open.workspace = true
 pollster = { workspace = true, features = ["macro"] }
 pretty_assertions.workspace = true

@@ -48,7 +48,7 @@ extern "system" fn Java_jp_hiroshiba_voicevoxcore_internal_Dll_00024LoggerInitia
             .init();
 
         fn local_time(wtr: &mut Writer<'_>) -> fmt::Result {
-            // ローカル時刻で表示はするが、そのフォーマットはtracing-subscriber本来のものに近いようにする。
+            // ローカル時刻をtracing-subscriberのデフォルトに近い書式で表示する。
             // https://github.com/tokio-rs/tracing/blob/tracing-subscriber-0.3.16/tracing-subscriber/src/fmt/time/datetime.rs#L235-L241
             wtr.write_str(&chrono::Local::now().to_rfc3339_opts(SecondsFormat::Micros, false))
         }

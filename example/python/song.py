@@ -15,7 +15,7 @@ from voicevox_core.blocking import Onnxruntime, OpenJtalk, Synthesizer, VoiceMod
 @dataclasses.dataclass
 class Args:
     mode: AccelerationMode
-    vvm: Path
+    vvm: list[Path]
     onnxruntime: str
     dict_dir: Path
     out: Path
@@ -33,6 +33,7 @@ class Args:
         )
         argparser.add_argument(
             "vvm",
+            nargs="+",
             type=Path,
             help="vvmファイルへのパス",
         )
@@ -101,9 +102,10 @@ def main() -> None:
     )
     logger.debug("%s", f"{synthesizer.is_gpu_mode=}")
 
-    logger.info("%s", f"Loading `{args.vvm}`")
-    with VoiceModelFile.open(args.vvm) as model:
-        synthesizer.load_voice_model(model)
+    for vvm in args.vvm:
+        logger.info("%s", f"Loading `{vvm}`")
+        with VoiceModelFile.open(vvm) as model:
+            synthesizer.load_voice_model(model)
     logger.debug("%s", f"{synthesizer.metas()=}")
 
     SCORE = Score(

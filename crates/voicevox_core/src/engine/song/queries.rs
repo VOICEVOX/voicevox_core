@@ -13,7 +13,7 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{self, Unexpected},
 };
-use typed_floats::{NonNaNFinite, PositiveFinite};
+use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 use typeshare::U53;
 
 use crate::{
@@ -364,12 +364,24 @@ impl<'de> Deserialize<'de> for OptionalLyric {
 ///
 /// [Serde]: serde
 /// [データのシリアライゼーション]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/serialization.md
-#[derive(Clone, PartialEq, PartialOrd, Debug, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, PartialOrd, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 #[non_exhaustive]
 pub struct FrameAudioQuery {
     /// フレームごとの基本周波数。
     pub f0: Vec<PositiveFinite<f32>>,
+
+    /// フレームごとのテンション。
+    ///
+    /// 古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には[`StyleMeta`]からわかるようになる予定。仕様は[VOICEVOX/voicevox_project#102]にて策定中。
+    ///
+    /// # Serde
+    ///
+    /// デシリアライズ時はオプショナルで、デフォルトは`[0.0; フレーム数]`。
+    ///
+    /// [`StyleMeta`]: crate::StyleMeta
+    /// [VOICEVOX/voicevox_project#102]: https://github.com/VOICEVOX/voicevox_project/issues/102
+    pub tension: Vec<NonNaNFinite<f32>>,
 
     /// フレームごとの音量。
     pub volume: Vec<NonNaNFinite<f32>>,
@@ -405,6 +417,44 @@ pub struct FrameAudioQuery {
     pub output_stereo: bool,
 }
 
+impl<'de> Deserialize<'de> for FrameAudioQuery {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Fields {
+            f0: Vec<PositiveFinite<f32>>,
+            tension: Option<Vec<NonNaNFinite<f32>>>,
+            volume: Vec<NonNaNFinite<f32>>,
+            phonemes: Vec<FramePhoneme>,
+            volume_scale: PositiveFinite<f32>,
+            output_sampling_rate: SamplingRate,
+            output_stereo: bool,
+        }
+
+        let fields = Fields::deserialize(deserializer)?;
+        let mut query = Self {
+            f0: fields.f0,
+            tension: vec![],
+            volume: fields.volume,
+            phonemes: fields.phonemes,
+            volume_scale: fields.volume_scale,
+            output_sampling_rate: fields.output_sampling_rate,
+            output_stereo: fields.output_stereo,
+        };
+        if let Some(tension) = fields.tension {
+            query.tension = tension;
+        } else {
+            let len = query.total_frame_length();
+            query
+                .tension
+                .try_reserve_exact(len)
+                .map_err(de::Error::custom)?;
+            query.tension.resize(len, tf32::ZERO.into());
+        }
+        Ok(query)
+    }
+}
+
 impl From<&'_ FrameAudioQuery> for serde_json::Value {
     fn from(value: &'_ FrameAudioQuery) -> Self {
         serde_json::to_value(value).expect("all of the fields should be always serializable")
@@ -423,12 +473,46 @@ pub struct FramePhoneme {
 
     /// 音符のID。
     pub note_id: Option<NoteId>,
+
+    /// 基本周波数と音量の生成に使う乱数のシード設定。
+    ///
+    /// `None`の場合は毎回ランダムなシードが使われる。
+    ///
+    /// 古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には[`StyleMeta`]からわかるようになる予定。仕様は[VOICEVOX/voicevox_project#102]にて策定中。
+    ///
+    /// 対応するスタイルで[`FrameAudioQuery`]を生成するときに、ランダムな[シード値]で設定される。
+    ///
+    /// [`StyleMeta`]: crate::StyleMeta
+    /// [VOICEVOX/voicevox_project#102]: https://github.com/VOICEVOX/voicevox_project/issues/102
+    /// [シード値]: Seeding::seed
+    pub seeding: Option<Seeding>,
 }
 
 impl From<&'_ FramePhoneme> for serde_json::Value {
     fn from(value: &'_ FramePhoneme) -> Self {
         serde_json::to_value(value).expect("all of the fields should be always serializable")
     }
+}
+
+/// 音素ごとの乱数のシード設定。
+///
+/// [`FramePhoneme::seeding`]を参照。
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Deserialize, Serialize)]
+pub struct Seeding {
+    /// 乱数シード値。
+    ///
+    /// 同じ[クエリ]内で重複すると、基本周波数と音量の再生成時に[`WARN`]レベルのログが出る。
+    ///
+    /// [クエリ]: FrameAudioQuery
+    /// [`WARN`]: tracing::Level::WARN
+    pub seed: i32,
+
+    /// 乱数列のオフセット。
+    ///
+    /// シード値から生成される乱数列を先頭から何フレーム分ずらして使うかを表す。
+    ///
+    /// [`FrameAudioQuery`]の生成時には`0`が設定される。
+    pub offset: i32,
 }
 
 /// 音符のID。
@@ -821,9 +905,51 @@ mod tests {
             acoustic_feature_extractor::{NonPauBaseVowel, OptionalConsonant},
             mora_mappings::MORA_KANA_TO_MORA_PHONEMES,
         },
-        Note, OptionalLyric,
-        key::Key,
+        FrameAudioQuery, Key, Note, OptionalLyric, Seeding,
     };
+
+    #[test]
+    fn frame_audio_query_defaults_and_round_trip() {
+        let mut json = json!({
+            "f0": [],
+            "volume": [],
+            "phonemes": [
+                { "phoneme": "pau", "frame_length": 2 },
+                { "phoneme": "a", "frame_length": 1, "seeding": { "seed": i32::MIN, "offset": 0 } },
+            ],
+            "volumeScale": 1.,
+            "outputSamplingRate": 48000,
+            "outputStereo": false,
+        });
+        let mut query = serde_json::from_value::<FrameAudioQuery>(json.clone()).unwrap();
+        query.validate();
+        assert_eq!(query.tension, [0., 0., 0.]);
+        assert_eq!(query.phonemes[0].seeding, None);
+        assert_eq!(
+            query.phonemes[1].seeding,
+            Some(Seeding {
+                seed: i32::MIN,
+                offset: 0
+            })
+        );
+
+        query.phonemes[1].seeding.as_mut().unwrap().offset = -123;
+        query.tension[0] = (-0.5).try_into().unwrap();
+        let encoded = serde_json::Value::from(&query);
+        assert_eq!(encoded["phonemes"][1]["seeding"]["offset"], -123);
+        assert_eq!(encoded["tension"], json!([-0.5, 0., 0.]));
+        assert_eq!(
+            query,
+            serde_json::from_value::<FrameAudioQuery>(encoded).unwrap()
+        );
+
+        for len in [0, 2, 4] {
+            json["tension"] = json!(vec![0.; len]);
+            let query = serde_json::from_value::<FrameAudioQuery>(json.clone()).unwrap();
+            query.validate();
+            assert_eq!(query.tension.len(), len);
+        }
+    }
 
     #[test]
     fn key_new_works() {

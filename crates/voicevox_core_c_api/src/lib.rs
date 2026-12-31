@@ -1025,6 +1025,7 @@ pub unsafe extern "C" fn voicevox_frame_phoneme_validate(
     into_result_code_with_error(FramePhoneme::validate_json(frame_phoneme_json).map(|_| ()))
 }
 
+// FIXME: 不正な楽譜に対するエラー（`VOICEVOX_RESULT_INVALID_SCORE_ERROR`）の説明をRust APIの`ensure_compatible`と揃える
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
 /// 与えられた楽譜と歌唱合成用のクエリの組み合わせが、基本周波数と音量の生成に利用できるかどうかを確認する。
 ///
@@ -1213,6 +1214,27 @@ pub extern "C" fn voicevox_voice_model_file_create_metas_json(
 ) -> *mut c_char {
     init_logger_once(LibMode::Pub);
     C_STRING_DROP_CHECKER.whitelist(model.metas()).into_raw()
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::VoicevoxVoiceModelFile から音声のサンプリングレートを取得する。
+///
+/// 将来的には[`StyleMeta`]が持つようになる予定。仕様は[VOICEVOX/voicevox_project#105]にて策定中。
+///
+/// [`StyleMeta`]: ../rust_api/voicevox_core/struct.StyleMeta.html
+/// [VOICEVOX/voicevox_project#105]: https://github.com/VOICEVOX/voicevox_project/issues/105
+///
+/// @param [in] model 音声モデル
+///
+/// @returns サンプリングレート
+///
+/// \orig-impl{voicevox_voice_model_file_sampling_rate}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_voice_model_file_sampling_rate(
+    model: *const VoicevoxVoiceModelFile,
+) -> u32 {
+    init_logger_once(LibMode::Pub);
+    model.body().sampling_rate().get()
 }
 
 // SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない

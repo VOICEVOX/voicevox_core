@@ -1,10 +1,10 @@
 use std::{borrow::Cow, sync::Arc};
 
-use crate::common::{Closable, HasJavaClassIdent, JNIEnvExt as _, throw_if_err};
+use crate::common::{Closable, HasJavaClassIdent, JNIEnvExt as _, JavaApiError, throw_if_err};
 use jni::{
     JNIEnv,
     objects::{JObject, JString},
-    sys::jobject,
+    sys::{jint, jobject},
 };
 
 pub(crate) type VoiceModelFile = Arc<Closable<voicevox_core::blocking::VoiceModelFile>>;
@@ -78,6 +78,31 @@ unsafe extern "system" fn Java_jp_hiroshiba_voicevoxcore_blocking_VoiceModelFile
         let metas = internal.metas();
         let metas_json = serde_json::to_string(&metas).expect("should not fail");
         Ok(env.new_string(metas_json)?.into_raw())
+    })
+}
+
+// SAFETY: voicevox_core_java_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+#[unsafe(no_mangle)]
+unsafe extern "system" fn Java_jp_hiroshiba_voicevoxcore_blocking_VoiceModelFile_rsGetSamplingRate<
+    'local,
+>(
+    env: JNIEnv<'local>,
+    this: JObject<'local>,
+) -> jint {
+    throw_if_err(env, 0, |env| {
+        // SAFETY:
+        // - The safety contract must be upheld by the caller.
+        // - `jp.hiroshiba.voicevoxcore.blocking.VoiceModelFile.handle` must correspond to
+        //   `self::VoiceModelFile`.
+        let internal =
+            unsafe { env.get_rust_field::<_, _, VoiceModelFile>(&this, "handle") }?.clone();
+        let internal = internal.read()?;
+
+        jint::try_from(internal.sampling_rate().get()).map_err(|_| {
+            JavaApiError::IllegalState(
+                "The model's sampling rate exceeds Integer.MAX_VALUE".to_owned(),
+            )
+        })
     })
 }
 
