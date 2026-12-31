@@ -14,7 +14,7 @@
 use std::{
     ffi::CStr,
     fmt::{Debug, Display},
-    mem,
+    mem::{self, MaybeUninit},
     sync::{Arc, LazyLock},
     vec,
 };
@@ -23,9 +23,13 @@ use anyhow::{Context as _, bail, ensure};
 use duplicate::duplicate_item;
 use ndarray::{Array, Dimension};
 use ort::{
+    AsPointer as _,
     environment::Environment,
     ep::{self, ExecutionProvider as _, cuda::ConvAlgorithmSearch},
-    session::{RunOptions, builder::GraphOptimizationLevel},
+    session::{
+        RunOptions,
+        builder::{GraphOptimizationLevel, SessionBuilder},
+    },
     value::{PrimitiveTensorElementType, TensorElementType, ValueType},
 };
 use tracing::warn;
@@ -198,6 +202,29 @@ fn setup(
     Ok(())
 }
 
+// TODO: Use `ep::MIGraphX::register` when the minimum ONNX Runtime version is 1.23 or later.
+fn register_migraphx(sess_builder: &mut SessionBuilder) -> ort::Result<()> {
+    // Not `ep::MIGraphX::register`, because ONNX Runtime 1.17 to 1.22 have fewer fields in this
+    // struct and read the padding bytes of the 1.23 layout as a part of pointers. `ort` does not
+    // clear them.
+    // Not `MaybeUninit::zeroed`, because it does not promise to clear padding bytes.
+    let mut options = MaybeUninit::<ort::sys::OrtMIGraphXProviderOptions>::uninit();
+    let options = options.as_mut_ptr();
+
+    // SAFETY: `options` points to a local variable, and all zero is valid for this struct.
+    unsafe {
+        options.write_bytes(0, 1);
+        // This is after the end of the layouts before 1.23.
+        (*options).migraphx_mem_limit = usize::MAX;
+    }
+
+    let append = ort::api().SessionOptionsAppendExecutionProvider_MIGraphX;
+    // SAFETY: Both pointers are valid during this call.
+    let status = unsafe { append(sess_builder.ptr_mut(), options) };
+    // SAFETY: `status` comes from ONNX Runtime.
+    unsafe { ort::Error::result_from_status(status) }
+}
+
 #[derive(Clone, Copy)]
 struct TargetLibOnnxruntimeInfo<'a> {
     #[cfg(all(feature = "load-onnxruntime", windows))]
@@ -248,6 +275,7 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
             let cpu = ep::CPU::default().is_available()?;
             let cuda = ep::CUDA::default().is_available()?;
             let dml = ep::DirectML::default().is_available()?;
+            let migraphx = ep::MIGraphX::default().is_available()?;
 
             ensure!(cpu, "missing `CPUExecutionProvider`");
 
@@ -255,6 +283,7 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
                 cpu: true,
                 cuda,
                 dml,
+                migraphx,
             })
         })()
         .map_err(ErrorRepr::GetSupportedDevices)
@@ -268,6 +297,7 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
                 .with_conv_algorithm_search(ConvAlgorithmSearch::Heuristic)
                 .register(sess_builder),
             GpuSpec::Dml => ep::DirectML::default().register(sess_builder),
+            GpuSpec::Migraphx => register_migraphx(sess_builder),
         }
         .map_err(Into::into)
     }
@@ -304,6 +334,9 @@ impl InferenceRuntime for self::blocking::Onnxruntime {
                     .with_memory_pattern(false)
                     .map_err(ort::Error::<()>::from)?;
                 ep::DirectML::default().register(&mut builder)?;
+            }
+            DeviceSpec::Gpu(GpuSpec::Migraphx) => {
+                register_migraphx(&mut builder)?;
             }
         };
 
