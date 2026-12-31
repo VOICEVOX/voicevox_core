@@ -1776,6 +1776,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "r-efi 7.2.0",
+ "rand_core 0.10.1",
 ]
 
 [[package]]
@@ -5133,6 +5134,7 @@ dependencies = [
  "easy-ext",
  "educe",
  "enum-map",
+ "fs-err",
  "futures-core",
  "futures-io",
  "futures-lite",

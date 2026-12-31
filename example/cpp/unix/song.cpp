@@ -13,7 +13,8 @@
 #include "voicevox_core/c_api/include/voicevox_core.h"
 
 const char* kOjtDicDir = "./voicevox_core/dict/open_jtalk_dic_utf_8-1.11";
-const char* kVvm = "./voicevox_core/models/vvms/s0.vvm";
+const char* kS0Vvm = "./voicevox_core/models/vvms/s0.vvm";
+const char* kS1Vvm = "./voicevox_core/models/vvms/s1.vvm";
 const char* kScore =
     "{"
     "  \"notes\": [ "
@@ -61,7 +62,8 @@ int main(int argc, char* argv[]) {
 
   OpenJtalkRc* openjtalk = NULL;
   VoicevoxSynthesizer* synthesizer = NULL;
-  VoicevoxVoiceModelFile* model = NULL;
+  VoicevoxVoiceModelFile* s0_vvm = NULL;
+  VoicevoxVoiceModelFile* s1_vvm = NULL;
   char* frame_audio_query = NULL;
   uint8_t* wav = NULL;
 
@@ -83,10 +85,13 @@ int main(int argc, char* argv[]) {
   TRY(voicevox_synthesizer_new(onnxruntime, openjtalk, initialize_options,
                                &synthesizer));
 
-  TRY(voicevox_voice_model_file_open(kVvm, &model));
-
+  TRY(voicevox_voice_model_file_open(kS0Vvm, &s0_vvm));
   TRY(voicevox_synthesizer_load_voice_model(
-      synthesizer, model, voicevox_make_default_load_voice_model_options()));
+      synthesizer, s0_vvm, voicevox_make_default_load_voice_model_options()));
+
+  TRY(voicevox_voice_model_file_open(kS1Vvm, &s1_vvm));
+  TRY(voicevox_synthesizer_load_voice_model(
+      synthesizer, s1_vvm, voicevox_make_default_load_voice_model_options()));
 
   TRY(voicevox_synthesizer_create_sing_frame_audio_query(
       synthesizer, kScore, kSingingTeacher, &frame_audio_query));
@@ -102,7 +107,8 @@ int main(int argc, char* argv[]) {
 cleanup:
   voicevox_bytes_free(wav);
   voicevox_string_free(frame_audio_query);
-  voicevox_voice_model_file_delete(model);
+  voicevox_voice_model_file_delete(s1_vvm);
+  voicevox_voice_model_file_delete(s0_vvm);
   voicevox_synthesizer_delete(synthesizer);
   voicevox_open_jtalk_rc_delete(openjtalk);
 

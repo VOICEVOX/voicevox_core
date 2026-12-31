@@ -1,6 +1,45 @@
+import logging
+
 import pytest
 import voicevox_core
-from voicevox_core import FrameAudioQuery, FramePhoneme, Note, Score
+from voicevox_core import FrameAudioQuery, FramePhoneme, Note, Score, Seeding
+
+
+@pytest.mark.parametrize("kwargs", [{"seed": 0}, {"offset": 0}])
+def test_seeding_requires_both_seed_and_offset(kwargs: dict[str, int]) -> None:
+    with pytest.raises(TypeError):
+        Seeding(**kwargs)
+
+
+def test_frame_query_defaults_and_validation() -> None:
+    phoneme = FramePhoneme("pau", 2)
+    query = frame_audio_query([phoneme])
+    assert phoneme.seeding is None
+    assert query.tension == [0.0, 0.0]
+    phoneme.seeding = Seeding(seed=-(2**31), offset=-1)
+    query.tension = [-0.5, 0.5]
+    query.validate()
+
+    phoneme.seeding.offset = 2**31
+    with pytest.raises(voicevox_core.InvalidQueryError):
+        phoneme.validate()
+    phoneme.seeding.offset = 2**31 - 1
+    query.tension = [float("nan"), 0.0]
+    with pytest.raises(voicevox_core.InvalidQueryError):
+        query.validate()
+
+
+@pytest.mark.parametrize("length", [0, 1, 2, 3])
+def test_frame_lengths_ignored_during_validation(
+    length: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    query = frame_audio_query([FramePhoneme("pau", 2)])
+    query.f0 = [440.0] * length
+    query.volume = [1.0] * length
+    query.tension = [0.5] * length
+    query.validate()
+    voicevox_core.ensure_compatible(Score([Note(2, "")]), query)
+    assert not any(r.levelno >= logging.WARNING for r in caplog.records)
 
 
 def test_compatible() -> None:

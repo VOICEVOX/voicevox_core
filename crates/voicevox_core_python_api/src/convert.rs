@@ -307,11 +307,12 @@ impl RustData for FrameAudioQuery {
     type Target = PyAny;
 
     fn to_dataclass<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, Self::Target>> {
-        let (frame_audio_query_cls, frame_phoneme_cls) = {
+        let (frame_audio_query_cls, frame_phoneme_cls, seeding_cls) = {
             let module = py.import("voicevox_core")?;
             (
                 module.getattr("FrameAudioQuery")?,
                 module.getattr("FramePhoneme")?,
+                module.getattr("Seeding")?,
             )
         };
 
@@ -323,7 +324,18 @@ impl RustData for FrameAudioQuery {
                     .expect("should be present")
                     .cast::<PyList>()?
                     .iter()
-                    .map(|frame_phoneme| frame_phoneme_cls.call((), Some(frame_phoneme.cast()?)))
+                    .map(|frame_phoneme| {
+                        let phoneme = frame_phoneme.cast::<PyDict>()?;
+                        if let Some(seeding) = phoneme.get_item("seeding")?
+                            && !seeding.is_none()
+                        {
+                            phoneme.set_item(
+                                "seeding",
+                                seeding_cls.call((), Some(seeding.cast()?))?,
+                            )?;
+                        }
+                        frame_phoneme_cls.call((), Some(phoneme))
+                    })
                     .collect::<Result<Vec<_>, _>>()?,
             )?;
             for key in kwargs.keys().iter() {

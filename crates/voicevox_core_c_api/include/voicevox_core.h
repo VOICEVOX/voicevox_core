@@ -1358,6 +1358,25 @@ __declspec(dllimport)
 char *voicevox_voice_model_file_create_metas_json(const struct VoicevoxVoiceModelFile *model);
 
 /**
+ * ::VoicevoxVoiceModelFile から音声のサンプリングレートを取得する。
+ *
+ * 将来的には[`StyleMeta`]が持つようになる予定。仕様は[VOICEVOX/voicevox_project#105]にて策定中。
+ *
+ * [`StyleMeta`]: ../rust_api/voicevox_core/struct.StyleMeta.html
+ * [VOICEVOX/voicevox_project#105]: https://github.com/VOICEVOX/voicevox_project/issues/105
+ *
+ * @param [in] model 音声モデル
+ *
+ * @returns サンプリングレート
+ *
+ * \orig-impl{voicevox_voice_model_file_sampling_rate}
+ */
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+uint32_t voicevox_voice_model_file_sampling_rate(const struct VoicevoxVoiceModelFile *model);
+
+/**
  * ::VoicevoxVoiceModelFile を、所有しているファイルディスクリプタを閉じた上で<b>破棄</b>(_destruct_)する。ファイルの削除(_delete_)<b>ではない</b>。
  *
  * 破棄対象への他スレッドでのアクセスが存在する場合、それらがすべて終わるのを待ってから破棄する。

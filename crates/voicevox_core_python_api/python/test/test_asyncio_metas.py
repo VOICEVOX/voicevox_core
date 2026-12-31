@@ -15,6 +15,13 @@ def test_voice_model_metas_works(voice_model: VoiceModelFile) -> None:
 
 
 @pytest.mark.asyncio
+async def test_voice_model_sampling_rate(voice_model: VoiceModelFile) -> None:
+    assert voice_model.sampling_rate == 24000
+    await voice_model.close()
+    assert voice_model.sampling_rate == 24000
+
+
+@pytest.mark.asyncio
 async def test_synthesizer_metas_works(voice_model: VoiceModelFile) -> None:
     synthesizer = Synthesizer(
         await Onnxruntime.load_once(filename=conftest.onnxruntime_filename),

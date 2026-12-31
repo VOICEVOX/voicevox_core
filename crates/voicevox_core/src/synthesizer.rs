@@ -9,7 +9,9 @@ use enum_map::enum_map;
 use futures_core::{FusedStream, Stream};
 use futures_lite::FutureExt as _;
 use futures_util::TryFutureExt as _;
+use itertools::Itertools as _;
 use ndarray::{Array1, Array2};
+use rand::{RngExt as _, rngs::SmallRng};
 use std::{
     fmt::{self, Debug},
     iter,
@@ -24,8 +26,8 @@ use tracing::{info, warn};
 use typed_floats::{NonNaNFinite, PositiveFinite, tf32};
 
 use crate::{
-    AccentPhrase, AudioFeatureSlice, AudioQuery, OnExistingVoiceModelId, StyleId, VoiceModelId,
-    VoiceModelMeta,
+    AccentPhrase, AudioFeatureSlice, AudioQuery, OnExistingVoiceModelId, SamplingRate, Seeding,
+    StyleId, VoiceModelId, VoiceModelMeta,
     asyncs::{Async, BlockingThreadPool, SingleTasked},
     audio_feature::AudioFeature,
     collections::{NonEmptyIterator as _, NonEmptySlice, NonEmptyVec},
@@ -46,6 +48,7 @@ use crate::{
                 frame_decode_v2, singing_teacher_v1, singing_teacher_v2, streaming_talk, talk,
             },
         },
+        noise::generate_initial_noises,
         pad_decoder_feature,
         status::{InferenceDomainCandidates, Inferer, MaybeLegacyInferer, Status},
         trim_margin_from_wave,
@@ -638,36 +641,37 @@ trait AsInner {
                 .collect::<NonEmptyVec<_>>(),
         );
 
-        let frame_phonemes = itertools::zip_eq(Vec::from(notes), phoneme_lengths)
+        let mut frame_phonemes = itertools::zip_eq(Vec::from(notes), phoneme_lengths)
             .map(
                 |(PhonemeFeature { phoneme, note_id }, frame_length)| FramePhoneme {
                     phoneme: phoneme.into(),
                     frame_length,
                     note_id,
+                    seeding: None,
                 },
             )
             .collect::<Vec<_>>();
 
-        let (phonemes_by_frame, keys_by_frame) =
-            song::validate::frame_phoneme_note_pairs(&frame_phonemes, notes.as_ref())
-                .expect("`frame_phonemes`' phonemes should come from `notes`")
-                .flat_map(|(p, n)| song::interpret::repeat_phoneme_code_and_key(p, n))
-                .unzip_into_array1s();
+        if matches!(inferer, MaybeLegacyInferer::Modern(_)) {
+            assign_seeds(&mut frame_phonemes);
+        }
 
-        let f0s = inferer
-            .create_sing_frame_f0_from_arrays(phonemes_by_frame.clone(), keys_by_frame.clone())
-            .await?;
-
+        let feature = inferer
+            .singing_teacher_feature(&frame_phonemes, notes.as_ref())
+            .expect("`frame_phonemes`' phonemes should come from `notes`");
+        let tension = vec![tf32::ZERO.into(); feature.phonemes.len()];
+        let f0s = inferer.create_sing_frame_f0(feature.clone()).await?;
         let volumes = inferer
-            .create_sing_frame_volume_from_arrays(phonemes_by_frame, keys_by_frame, &f0s)
+            .create_sing_frame_volume(feature, &f0s, &tension)
             .await?;
 
         Ok(FrameAudioQuery {
             f0: f0s,
+            tension,
             volume: volumes,
             phonemes: frame_phonemes,
             volume_scale: positive_finite_f32!(1.),
-            output_sampling_rate: Default::default(),
+            output_sampling_rate: SamplingRate(inferer.sampling_rate()),
             output_stereo: false,
         })
     }
@@ -680,15 +684,12 @@ trait AsInner {
     ) -> crate::Result<Vec<PositiveFinite<f32>>> {
         let ValidatedScore { notes } = score.try_into()?;
         frame_audio_query.validate();
+        frame_audio_query.warn_for_duplicate_seeds();
 
-        let (phonemes_by_frame, keys_by_frame) =
-            song::validate::frame_phoneme_note_pairs(&frame_audio_query.phonemes, notes.as_ref())?
-                .flat_map(|(p, n)| song::interpret::repeat_phoneme_code_and_key(p, n))
-                .unzip_into_array1s();
-
-        self.inferer::<(SingingTeacherV1Domain, SingingTeacherV2Domain)>(style_id)?
-            .create_sing_frame_f0_from_arrays(phonemes_by_frame, keys_by_frame)
-            .await
+        let inferer = self.inferer::<(SingingTeacherV1Domain, SingingTeacherV2Domain)>(style_id)?;
+        let feature =
+            inferer.singing_teacher_feature(&frame_audio_query.phonemes, notes.as_ref())?;
+        inferer.create_sing_frame_f0(feature).await
     }
 
     async fn create_sing_frame_volume(
@@ -699,26 +700,23 @@ trait AsInner {
     ) -> crate::Result<Vec<NonNaNFinite<f32>>> {
         let ValidatedScore { notes } = score.try_into()?;
         frame_audio_query.validate();
-
+        frame_audio_query.warn_for_duplicate_seeds();
         frame_audio_query.warn_for_f0_len();
 
-        let (phonemes_by_frame, keys_by_frame) =
-            song::validate::frame_phoneme_note_pairs(&frame_audio_query.phonemes, notes.as_ref())?
-                .flat_map(|(p, n)| song::interpret::repeat_phoneme_code_and_key(p, n))
-                .unzip_into_array1s();
-
-        self.inferer::<(SingingTeacherV1Domain, SingingTeacherV2Domain)>(style_id)?
-            .create_sing_frame_volume_from_arrays(
-                phonemes_by_frame,
-                keys_by_frame,
-                &frame_audio_query.f0,
-            )
+        let inferer = self.inferer::<(SingingTeacherV1Domain, SingingTeacherV2Domain)>(style_id)?;
+        let tension_len_mismatch = matches!(inferer, MaybeLegacyInferer::Modern(_))
+            && frame_audio_query.warn_for_tension_len();
+        let feature =
+            inferer.singing_teacher_feature(&frame_audio_query.phonemes, notes.as_ref())?;
+        inferer
+            .create_sing_frame_volume(feature, &frame_audio_query.f0, &frame_audio_query.tension)
             .await
             .map_err(|mut err| {
                 if let crate::Error(ErrorRepr::RunModel { note, .. }) = &mut err {
                     assert!(note.is_none());
                     *note = (frame_audio_query.f0.len() != frame_audio_query.total_frame_length())
-                        .then_some("おそらく`f0`の長さが、`frame_length`の合計値と異なるためです");
+                        .then_some("おそらく`f0`の長さが、`frame_length`の合計値と異なるためです")
+                        .or(tension_len_mismatch.then_some(TENSION_LENGTH_NOTE));
                 }
                 err
             })
@@ -743,6 +741,8 @@ trait AsInner {
 
         // 一貫性の観点から、推論を行わない場合でも`StyleNotFound`エラーが出るようにする。
         let inferer = self.inferer::<(FrameDecodeV1Domain, FrameDecodeV2Domain)>(style_id)?;
+        let tension_len_mismatch = matches!(inferer, MaybeLegacyInferer::Modern(_))
+            && frame_audio_query.warn_for_tension_len();
 
         let wave = match &inferer {
             MaybeLegacyInferer::Legacy(inferer) => {
@@ -750,11 +750,11 @@ trait AsInner {
                     .sf_decode_v1(frame_phonemes, f0s, volumes, options.cancellable)
                     .await
             }
-            MaybeLegacyInferer::Modern(_) => {
-                unimplemented!(
-                    "`frame_decode_v2` operations are \
-                     currently for VOICEVOX ENGINE's internal use only",
-                );
+            MaybeLegacyInferer::Modern(inferer) => {
+                let tension = frame_tensions(&frame_audio_query.tension);
+                inferer
+                    .sf_decode_v2(frame_phonemes, f0s, volumes, tension, options.cancellable)
+                    .await
             }
         }
         .map_err(|mut err| {
@@ -765,7 +765,8 @@ trait AsInner {
                 .then_some(
                     "おそらく`f0`または`volume`の長さが、\
                      `frame_length`の合計値と異なるためです",
-                );
+                )
+                .or(tension_len_mismatch.then_some(TENSION_LENGTH_NOTE));
             }
             err
         })?;
@@ -1280,31 +1281,114 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
     }
 }
 
+fn assign_seeds(phonemes: &mut [FramePhoneme]) {
+    let seeds = rand::make_rng::<SmallRng>().random_iter::<i32>().unique();
+    for (phoneme, seed) in phonemes.iter_mut().zip(seeds) {
+        phoneme.seeding = Some(Seeding { seed, offset: 0 });
+    }
+}
+
+fn initial_noise_by_frame(phonemes: &[FramePhoneme]) -> Array1<f32> {
+    let mut rng = None;
+    phonemes
+        .iter()
+        .flat_map(|phoneme| {
+            let Seeding { seed, offset } = phoneme.seeding.unwrap_or_else(|| Seeding {
+                seed: rng.get_or_insert_with(rand::make_rng::<SmallRng>).random(),
+                offset: 0,
+            });
+            let len = typeshare::usize_from_u53_saturated(phoneme.frame_length);
+            generate_initial_noises(len, seed, offset)
+        })
+        .collect()
+}
+
+const TENSION_LENGTH_NOTE: &str =
+    "おそらく`tension`の長さが、`frame_length`の合計値と異なるためです";
+
+fn frame_tensions(tension: &[NonNaNFinite<f32>]) -> Array1<f32> {
+    tension.iter().copied().map(Into::into).collect()
+}
+
+/// 音高と音量の推論で共用するフレームごとの入力。
+#[derive(Clone)]
+struct SingingTeacherFeature<'a> {
+    frame_phonemes: &'a [FramePhoneme],
+    phonemes: Array1<i64>,
+    keys: Array1<i64>,
+    initial_noise: Option<Array1<f32>>,
+}
+
 impl<A: infer::AsyncExt, R: InferenceRuntime>
     MaybeLegacyInferer<A, R, SingingTeacherV1Domain, SingingTeacherV2Domain>
 {
-    async fn create_sing_frame_f0_from_arrays(
+    fn singing_teacher_feature<'a>(
         &self,
-        phonemes_by_frame: Array1<i64>,
-        keys_by_frame: Array1<i64>,
+        frame_phonemes: &'a [FramePhoneme],
+        notes: &[ValidatedNote],
+    ) -> crate::Result<SingingTeacherFeature<'a>> {
+        let (phonemes, keys) = song::validate::frame_phoneme_note_pairs(frame_phonemes, notes)?
+            .flat_map(|(p, n)| song::interpret::repeat_phoneme_code_and_key(p, n))
+            .unzip_into_array1s();
+        Ok(SingingTeacherFeature {
+            frame_phonemes,
+            phonemes,
+            keys,
+            initial_noise: matches!(self, Self::Modern(_))
+                .then(|| initial_noise_by_frame(frame_phonemes)),
+        })
+    }
+
+    async fn create_sing_frame_f0(
+        &self,
+        SingingTeacherFeature {
+            frame_phonemes,
+            phonemes,
+            keys,
+            initial_noise,
+        }: SingingTeacherFeature<'_>,
     ) -> crate::Result<Vec<PositiveFinite<f32>>> {
-        if phonemes_by_frame.is_empty() && keys_by_frame.is_empty() {
+        if phonemes.is_empty() {
             return Ok(vec![]);
         }
 
         let f0s = match self {
-            Self::Legacy(inferer) => {
-                inferer
-                    .predict_sing_f0_v1(phonemes_by_frame, keys_by_frame)
-                    .await
-            }
-            Self::Modern(_) => {
-                unimplemented!(
-                    "`singing_teacher_v2` operations are \
-                     currently for VOICEVOX ENGINE's internal use only",
+            Self::Legacy(inferer) => inferer.predict_sing_f0_v1(phonemes, keys).await?,
+            Self::Modern(inferer) => {
+                let Some(mut base_f0) = song::interpret::sing_base_f0(&keys) else {
+                    // 休符のみのときV2の音高モデルはNaNを返す。
+                    return Ok(vec![tf32::ZERO; keys.len()]);
+                };
+                let log_f0_difference = inferer
+                    .predict_sing_f0_v2(
+                        phonemes,
+                        keys.clone(),
+                        initial_noise.expect("V2 requires noise"),
+                    )
+                    .await?;
+                if log_f0_difference.len() != base_f0.len() {
+                    return Err(ErrorRepr::RunModel {
+                        note: None,
+                        source: anyhow!(
+                            "`predict_sing_f0_v2` returned an unexpected number of frames"
+                        ),
+                    }
+                    .into());
+                }
+                // ENGINEと同様、CPUごとのexpの丸め差を抑えるためにf64で計算する。
+                base_f0.zip_mut_with(&log_f0_difference, |hz, &diff| {
+                    *hz = (f64::from(*hz) * f64::from(diff).exp()) as f32;
+                });
+                let f0s = base_f0.as_slice_mut().unwrap();
+                song::pitch_correction::smooth_pitch(f0s);
+                song::pitch_correction::correct_pitch(
+                    f0s,
+                    frame_phonemes,
+                    keys.as_slice().unwrap(),
                 );
+                base_f0
             }
-        }?;
+        };
 
         // TODO: typed_floatsにissueかPRを出しに行き、スライス変換かbytemuck対応を入れてもらう
 
@@ -1313,13 +1397,21 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         })
     }
 
-    async fn create_sing_frame_volume_from_arrays(
+    async fn create_sing_frame_volume(
         &self,
-        phonemes_by_frame: Array1<i64>,
-        keys_by_frame: Array1<i64>,
+        SingingTeacherFeature {
+            phonemes,
+            keys,
+            initial_noise,
+            ..
+        }: SingingTeacherFeature<'_>,
         f0s: &[PositiveFinite<f32>],
+        tension: &[NonNaNFinite<f32>],
     ) -> crate::Result<Vec<NonNaNFinite<f32>>> {
-        if phonemes_by_frame.is_empty() && keys_by_frame.is_empty() && f0s.is_empty() {
+        if phonemes.is_empty()
+            && f0s.is_empty()
+            && (matches!(self, Self::Legacy(_)) || tension.is_empty())
+        {
             return Ok(vec![]);
         }
 
@@ -1328,16 +1420,18 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         let f0s = f0s.iter().copied().map(Into::into).collect();
 
         let volumes = match self {
-            Self::Legacy(inferer) => {
+            Self::Legacy(inferer) => inferer.predict_sing_volume_v1(phonemes, keys, f0s).await,
+            Self::Modern(inferer) => {
+                let tension = frame_tensions(tension);
                 inferer
-                    .predict_sing_volume_v1(phonemes_by_frame, keys_by_frame, f0s)
+                    .predict_sing_volume_v2(
+                        phonemes,
+                        keys,
+                        f0s,
+                        tension,
+                        initial_noise.expect("V2 requires noise"),
+                    )
                     .await
-            }
-            Self::Modern(_) => {
-                unimplemented!(
-                    "`singing_teacher_v2` operations are \
-                     currently for VOICEVOX ENGINE's internal use only",
-                );
             }
         }?;
 
@@ -5314,6 +5408,31 @@ mod tests {
         Kana(&'static str),
     }
 
+    #[test]
+    fn sing_initial_noise_uses_each_phonemes_seeding() {
+        let mut phonemes = serde_json::from_value::<Vec<FramePhoneme>>(serde_json::json!([
+            { "phoneme": "pau", "frame_length": 3, "seeding": { "seed": 42, "offset": -2 } },
+            { "phoneme": "d", "frame_length": 0 },
+            { "phoneme": "o", "frame_length": 2, "seeding": { "seed": -1, "offset": 0 } }
+        ]))
+        .unwrap();
+        let expected = super::generate_initial_noises(3, 42, -2)
+            .into_iter()
+            .chain(super::generate_initial_noises(2, -1, 0))
+            .collect::<Vec<_>>();
+        assert_eq!(super::initial_noise_by_frame(&phonemes).to_vec(), expected);
+        assert_eq!(phonemes[1].seeding, None);
+
+        super::assign_seeds(&mut phonemes);
+        let seedings = phonemes.iter().map(|p| p.seeding.unwrap());
+        assert!(seedings.clone().all(|s| s.offset == 0));
+        assert!(seedings.map(|s| s.seed).all_unique());
+        assert_eq!(
+            super::initial_noise_by_frame(&phonemes),
+            super::initial_noise_by_frame(&phonemes)
+        );
+    }
+
     #[tokio::test]
     async fn create_sing_methods_works() {
         let synthesizer = super::nonblocking::Synthesizer::builder(
@@ -5351,6 +5470,13 @@ mod tests {
 
         assert_eq!(24000, frame_audio_query.output_sampling_rate.get().get());
         assert!(!frame_audio_query.output_stereo);
+        assert!(
+            frame_audio_query
+                .phonemes
+                .iter()
+                .all(|p| p.seeding.is_none())
+        );
+        assert_eq!(frame_audio_query.tension, vec![0.; num_total_frames]);
 
         assert_eq!(
             ["pau", "d", "o", "r", "e", "m", "i", "pau"],
@@ -5441,6 +5567,7 @@ mod tests {
         let empty_query = crate::FrameAudioQuery {
             phonemes: vec![],
             f0: vec![],
+            tension: vec![],
             volume: vec![],
             ..frame_audio_query
         };

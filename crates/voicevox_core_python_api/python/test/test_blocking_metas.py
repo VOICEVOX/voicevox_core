@@ -13,6 +13,12 @@ def test_voice_model_metas_works(voice_model: VoiceModelFile) -> None:
     _ = voice_model.metas
 
 
+def test_voice_model_sampling_rate(voice_model: VoiceModelFile) -> None:
+    assert voice_model.sampling_rate == 24000
+    voice_model.close()
+    assert voice_model.sampling_rate == 24000
+
+
 def test_synthesizer_metas_works(voice_model: VoiceModelFile) -> None:
     synthesizer = Synthesizer(
         Onnxruntime.load_once(filename=conftest.onnxruntime_filename),

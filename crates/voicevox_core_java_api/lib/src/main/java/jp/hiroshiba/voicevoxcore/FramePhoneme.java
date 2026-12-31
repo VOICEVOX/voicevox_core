@@ -49,15 +49,36 @@ public final class FramePhoneme implements Cloneable {
   @Nullable
   public String noteId;
 
+  /**
+   * 基本周波数と音量の生成に使う乱数のシード設定。
+   *
+   * <p>{@code null}の場合は毎回ランダムなシードが使われる。
+   *
+   * <p>古い形式の音声モデルに含まれるスタイルに対しては無視される。無視されるかどうかは、将来的には{@link StyleMeta}からわかるようになる予定。仕様は<a
+   * href="https://github.com/VOICEVOX/voicevox_project/issues/102">VOICEVOX/voicevox_project#102</a>にて策定中。
+   *
+   * <p>対応するスタイルで{@link FrameAudioQuery}を生成するときに、ランダムな{@link Seeding#seed シード値}で設定される。
+   */
+  @Expose @Nullable public Seeding seeding;
+
   private FramePhoneme() {
     phoneme = "";
     frameLength = 0;
   }
 
   public FramePhoneme(@Nonnull String phoneme, long frameLength, @Nullable String noteId) {
+    this(phoneme, frameLength, noteId, null);
+  }
+
+  public FramePhoneme(
+      @Nonnull String phoneme,
+      long frameLength,
+      @Nullable String noteId,
+      @Nullable Seeding seeding) {
     this.phoneme = phoneme;
     this.frameLength = frameLength;
     this.noteId = noteId;
+    this.seeding = seeding;
   }
 
   /**
@@ -87,7 +108,8 @@ public final class FramePhoneme implements Cloneable {
 
     return phoneme.equals(other.phoneme)
         && frameLength == other.frameLength
-        && (noteId == null ? other.noteId == null : noteId.equals(other.noteId));
+        && (noteId == null ? other.noteId == null : noteId.equals(other.noteId))
+        && (seeding == null ? other.seeding == null : seeding.equals(other.seeding));
   }
 
   @Override
@@ -96,6 +118,7 @@ public final class FramePhoneme implements Cloneable {
     ret.phoneme = phoneme;
     ret.frameLength = frameLength;
     ret.noteId = noteId;
+    ret.seeding = seeding == null ? null : seeding.clone();
     return ret;
   }
 

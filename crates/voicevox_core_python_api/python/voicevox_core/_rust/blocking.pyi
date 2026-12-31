@@ -64,6 +64,17 @@ class VoiceModelFile:
         :attr:`close` および :attr:`__exit__` の後でも利用可能。
         """
         ...
+    @property
+    def sampling_rate(self) -> int:
+        """
+        音声のサンプリングレート。
+
+        将来的には :class:`voicevox_core.StyleMeta` が持つようになる予定。仕様は
+        `VOICEVOX/voicevox_project#105 <https://github.com/VOICEVOX/voicevox_project/issues/105>`__ にて策定中。
+
+        :attr:`close` および :attr:`__exit__` の後でも利用可能。
+        """
+        ...
     def __enter__(self) -> "VoiceModelFile": ...
     def __exit__(self, exc_type, exc_value, traceback) -> None: ...
 
