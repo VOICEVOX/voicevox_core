@@ -21,6 +21,7 @@ mod global_info;
 mod render_empty;
 mod simple_tts;
 mod song;
+mod streaming_synthesis;
 mod streaming_talk;
 mod synthesizer_new_output_json;
 mod tts;

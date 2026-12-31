@@ -320,6 +320,14 @@ enum VoicevoxResultCode
    * AudioFeatureSliceをスライスするときに始端が終端を超えていた
    */
   VOICEVOX_RESULT_START_EXCEEDS_END_ERROR = 38,
+  /**
+   * 与えた開始位置が範囲外
+   */
+  VOICEVOX_RESULT_START_OFFSET_OUT_OF_BOUNDS_ERROR = 39,
+  /**
+   * 与えた区間長が短すぎる
+   */
+  VOICEVOX_RESULT_SEGMENT_LENGTH_TOO_SHORT_ERROR = 40,
 };
 #ifndef __cplusplus
 typedef int32_t VoicevoxResultCode;
@@ -406,6 +414,16 @@ typedef struct VoicevoxAudioFeature VoicevoxAudioFeature;
  * \orig-impl{VoicevoxOnnxruntime}
  */
 typedef struct VoicevoxOnnxruntime VoicevoxOnnxruntime;
+
+/**
+ * 音声合成を都度行うことで、WAVデータを分割して返すストリーム。
+ *
+ * <b>構築</b>(_construction_)は ::voicevox_synthesizer_streaming_synthesis
+ * で行い、<b>破棄</b>(_destruction_)は ::voicevox_synthesis_stream_delete で行う。
+ *
+ * \orig-impl{VoicevoxSynthesisStream}
+ */
+typedef struct VoicevoxSynthesisStream VoicevoxSynthesisStream;
 
 /**
  * 音声シンセサイザ。
@@ -559,6 +577,41 @@ typedef struct VoicevoxAudioFeatureSlice {
   bool clamp;
   bool allow_start_exceeds_end;
 } VoicevoxAudioFeatureSlice;
+
+/**
+ * ::voicevox_synthesizer_streaming_synthesis のオプション。
+ *
+ * \no-orig-impl{VoicevoxStreamingSynthesisOptions}
+ */
+typedef struct VoicevoxStreamingSynthesisOptions {
+  /**
+   * 音声の開始位置。単位は秒。
+   *
+   * `start_offset * VOICEVOX_FRAME_RATE`は`0.0`以上総フレーム数以下でなければならない。ここで総フレーム数は
+   * ::voicevox_audio_query_frame_length で得られる値。`enable_interrogative_upspeak`により変わることに注意。
+   *
+   * デフォルトは`0.0`。
+   */
+  double start_offset;
+  /**
+   * 一度に合成する音声の長さ。単位は秒。
+   *
+   * `segment_length * VOICEVOX_FRAME_RATE`は`0.5`を超えていなければならない。
+   *
+   * デフォルトは`0.3`。
+   */
+  double segment_length;
+  /**
+   * 疑問文の調整を有効にするかどうか。
+   *
+   * 具体的には、[Rust APIの`AccentPhrase::is_interrogative`]を考慮するかどうか。
+   *
+   * デフォルトは`true`。
+   *
+   * [Rust APIの`AccentPhrase::is_interrogative`]: ../rust_api/voicevox_core/struct.AccentPhrase.html#structfield.is_interrogative
+   */
+  bool enable_interrogative_upspeak;
+} VoicevoxStreamingSynthesisOptions;
 
 /**
  * ::voicevox_synthesizer_tts のオプション。
@@ -1468,6 +1521,7 @@ VoicevoxResultCode voicevox_synthesizer_load_voice_model(const struct VoicevoxSy
  * 音声モデルを取り除くことでメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
  *
  * - 指定された音声モデルを使った処理が実行中。
+ * - 指定された音声モデルを使った ::VoicevoxSynthesisStream が存在している。
  *
  * @param [in] synthesizer 音声シンセサイザ
  * @param [in] model_id 音声モデルID
@@ -1876,7 +1930,8 @@ VoicevoxResultCode voicevox_synthesizer_synthesis(const struct VoicevoxSynthesiz
  * ::voicevox_synthesizer_render
  * は`outputSamplingRate`に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
  *
- * C APIには、区間をまたいでリサンプリングできる`streaming_synthesis`に相当する関数はまだない。
+ * リサンプリングをしながらストリーミング音声合成を行いたいときは
+ * ::voicevox_synthesizer_streaming_synthesis を使うこと。
  *
  * > [!WARNING]
  * > ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
@@ -2115,6 +2170,116 @@ VoicevoxResultCode voicevox_synthesizer_render(const struct VoicevoxSynthesizer 
 __declspec(dllimport)
 #endif
 void voicevox_audio_feature_delete(struct VoicevoxAudioFeature *audio_feature);
+
+/**
+ * ::voicevox_synthesizer_streaming_synthesis のデフォルトのオプションを生成する。
+ *
+ * @returns デフォルト値が設定された ::VoicevoxStreamingSynthesisOptions
+ *
+ * \no-orig-impl{voicevox_make_default_streaming_synthesis_options}
+ */
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+struct VoicevoxStreamingSynthesisOptions voicevox_make_default_streaming_synthesis_options(void);
+
+/**
+ * AudioQueryからストリーミング音声合成を行う。
+ *
+ * > [!WARNING]
+ * > ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
+ *
+ * [ストリーミング音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成
+ *
+ * @param [in] synthesizer 音声シンセサイザ
+ * @param [in] audio_query_json AudioQueryのJSON文字列
+ * @param [in] style_id スタイルID
+ * @param [in] options オプション
+ * @param [out] out_stream 構築先
+ *
+ * @returns 結果コード。開始位置が範囲外の場合は \ref VOICEVOX_RESULT_START_OFFSET_OUT_OF_BOUNDS_ERROR 、
+ *          区間長が短すぎる場合は \ref VOICEVOX_RESULT_SEGMENT_LENGTH_TOO_SHORT_ERROR
+ *
+ * \example{
+ * 以下を参照。
+ *
+ * - [Rust APIのコード例](../rust_api/voicevox_core/blocking/struct.Synthesizer.html#method.streaming_synthesis)
+ * - [Python APIのコード例](../python_api/autoapi/voicevox_core/blocking/index.html#voicevox_core.blocking.Synthesizer.streaming_synthesis)
+ * }
+ *
+ * \safety{
+ * - `audio_query_json`はヌル終端文字列を指し、かつ<a href="#voicevox-core-safety">読み込みについて有効</a>でなければならない。
+ * - `out_stream`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+ * }
+ *
+ * \orig-impl{voicevox_synthesizer_streaming_synthesis}
+ */
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+VoicevoxResultCode voicevox_synthesizer_streaming_synthesis(const struct VoicevoxSynthesizer *synthesizer,
+                                                            const char *audio_query_json,
+                                                            VoicevoxStyleId style_id,
+                                                            struct VoicevoxStreamingSynthesisOptions options,
+                                                            struct VoicevoxSynthesisStream **out_stream);
+
+/**
+ * ストリームから次の要素を取得する。
+ *
+ * 最初は必ず、WAVデータの先頭部分を示す44バイトのデータを返す。このときエラーが返されることはない。[Pythonの`wave`]のようなツールを利用すれば情報を読み取ることができる。音声をリアルタイムに再生するだけなら多くの場合この44バイトのデータは不要。
+ *
+ * ２番目以降の要素からが`s16le`形式の音声波形。要素が要求されていない間は音声合成が行われない。そのため例えば再生バッファへの書き込みがスレッドを長時間ブロックする場合に、滞りなく音声合成し続けるためにFIFOキューなどを利用しなければならないことがある。このような対処を簡潔に行えるAPIを[#1467]で議論中。
+ *
+ * [`AudioQuery::output_sampling_rate`]を低く調整することでダウンサンプルされる状態にしており、かつ
+ * ::VoicevoxStreamingSynthesisOptions::segment_length
+ * を極端に小さな値にしていた場合、`0`バイトの音声波形が得られることがある。このとき`output_chunk`には
+ * ::voicevox_empty_bytes が書き込まれる。
+ *
+ * `output_chunk`に書き込まれた`1`バイト以上の音声波形の解放は ::voicevox_bytes_free で行う。
+ *
+ * ストリームの終端に達した後は、何度呼んでも`output_chunk_length`に`0`、`output_chunk`に`NULL`を書き込んで
+ * \ref VOICEVOX_RESULT_OK
+ * を返す。終端に達したかどうかは、`output_chunk`が`NULL`かどうかで判定すること。
+ *
+ * [Pythonの`wave`]: https://docs.python.org/3/library/wave.html
+ * [#1467]: https://github.com/VOICEVOX/voicevox_core/issues/1467
+ * [`AudioQuery::output_sampling_rate`]: ../rust_api/voicevox_core/struct.AudioQuery.html#structfield.output_sampling_rate
+ *
+ * @param [in] stream ストリーム
+ * @param [out] output_chunk_length 要素のバイト長
+ * @param [out] output_chunk 要素の出力先。終端では`NULL`
+ *
+ * @returns 結果コード。推論に失敗した場合は \ref VOICEVOX_RESULT_RUN_MODEL_ERROR
+ *
+ * \safety{
+ * - `output_chunk_length`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+ * - `output_chunk`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+ * }
+ *
+ * \orig-impl{voicevox_synthesis_stream_next}
+ */
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+VoicevoxResultCode voicevox_synthesis_stream_next(const struct VoicevoxSynthesisStream *stream,
+                                                  uintptr_t *output_chunk_length,
+                                                  uint8_t **output_chunk);
+
+/**
+ * ::VoicevoxSynthesisStream を<b>破棄</b>(_destruct_)する。
+ *
+ * 破棄対象への他スレッドでのアクセスが存在する場合、それらがすべて終わるのを待ってから破棄する。
+ *
+ * この関数の呼び出し後に破棄し終えた対象にアクセスすると、プロセスを異常終了する。
+ *
+ * @param [in] stream 破棄対象。nullable
+ *
+ * \no-orig-impl{voicevox_synthesis_stream_delete}
+ */
+#ifdef _WIN32
+__declspec(dllimport)
+#endif
+void voicevox_synthesis_stream_delete(struct VoicevoxSynthesisStream *stream);
 
 /**
  * デフォルトのテキスト音声合成オプションを生成する
@@ -2451,6 +2616,7 @@ void voicevox_json_free(char *json);
  * - `bytes`がヌルポインタでないならば、以下のAPIで得られたポインタでなくてはいけない。
  *     - ::voicevox_synthesizer_render
  *     - ::voicevox_synthesizer_synthesis
+ *     - ::voicevox_synthesis_stream_next
  *     - ::voicevox_synthesizer_tts
  *     - ::voicevox_synthesizer_tts_from_kana
  *     - ::voicevox_synthesizer_frame_synthesis
@@ -2475,6 +2641,7 @@ void voicevox_bytes_free(uint8_t *bytes);
  * - `wav`がヌルポインタでないならば、以下のAPIで得られたポインタでなくてはいけない。
  *     - ::voicevox_synthesizer_render
  *     - ::voicevox_synthesizer_synthesis
+ *     - ::voicevox_synthesis_stream_next
  *     - ::voicevox_synthesizer_tts
  *     - ::voicevox_synthesizer_tts_from_kana
  *     - ::voicevox_synthesizer_frame_synthesis

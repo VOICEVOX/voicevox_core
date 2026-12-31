@@ -38,14 +38,15 @@ use std::io;
 use std::mem::MaybeUninit;
 use std::num::Saturating;
 use std::os::raw::c_char;
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 use std::sync::Once;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::format::Writer;
 use uuid::Uuid;
 use voicevox_core::__internal::interop::{
-    ApiNameInErrorMessages, ApiNamesInErrorMessages, BlockingTextAnalyzerExt as _,
-    DEFAULT_WORD_TYPE, ToJsonValue as _,
+    ApiNameInErrorMessages, ApiNamesInErrorMessages, AudioSegmentation,
+    BlockingTextAnalyzerExt as _, DEFAULT_WORD_TYPE, InvalidAudioSegmentationError,
+    ToJsonValue as _,
 };
 use voicevox_core::{
     AccentPhrase, AudioQuery, FrameAudioQuery, FramePhoneme, Mora, Note, Score, StyleId,
@@ -1360,6 +1361,7 @@ pub extern "C" fn voicevox_synthesizer_load_voice_model(
 /// 音声モデルを取り除くことでメモリが解放される。ただし以下の条件を満たす場合、満たさなくなるまでメモリは解放されない。
 ///
 /// - 指定された音声モデルを使った処理が実行中。
+/// - 指定された音声モデルを使った ::VoicevoxSynthesisStream が存在している。
 ///
 /// @param [in] synthesizer 音声シンセサイザ
 /// @param [in] model_id 音声モデルID
@@ -1938,7 +1940,8 @@ pub unsafe extern "C" fn voicevox_synthesizer_synthesis(
 /// ::voicevox_synthesizer_render
 /// は`outputSamplingRate`に従って音声をリサンプルするが、リサンプルされた区間をつなぎ合わせると音が途切れることがある。次の破壊的変更リリースから`outputSamplingRate`を無視するようになる予定。
 ///
-/// C APIには、区間をまたいでリサンプリングできる`streaming_synthesis`に相当する関数はまだない。
+/// リサンプリングをしながらストリーミング音声合成を行いたいときは
+/// ::voicevox_synthesizer_streaming_synthesis を使うこと。
 ///
 /// > [!WARNING]
 /// > ストリーミング音声合成には他にもいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
@@ -2284,6 +2287,219 @@ pub unsafe extern "C" fn voicevox_synthesizer_render(
 pub extern "C" fn voicevox_audio_feature_delete(audio_feature: *mut VoicevoxAudioFeature) {
     init_logger_once(LibMode::Pub);
     audio_feature.drop_body();
+}
+
+/// ::voicevox_synthesizer_streaming_synthesis のオプション。
+///
+/// \no-orig-impl{VoicevoxStreamingSynthesisOptions}
+#[repr(C)]
+pub struct VoicevoxStreamingSynthesisOptions {
+    /// 音声の開始位置。単位は秒。
+    ///
+    /// `start_offset * VOICEVOX_FRAME_RATE`は`0.0`以上総フレーム数以下でなければならない。ここで総フレーム数は
+    /// ::voicevox_audio_query_frame_length で得られる値。`enable_interrogative_upspeak`により変わることに注意。
+    ///
+    /// デフォルトは`0.0`。
+    start_offset: f64,
+    /// 一度に合成する音声の長さ。単位は秒。
+    ///
+    /// `segment_length * VOICEVOX_FRAME_RATE`は`0.5`を超えていなければならない。
+    ///
+    /// デフォルトは`0.3`。
+    segment_length: f64,
+    /// 疑問文の調整を有効にするかどうか。
+    ///
+    /// 具体的には、[Rust APIの`AccentPhrase::is_interrogative`]を考慮するかどうか。
+    ///
+    /// デフォルトは`true`。
+    ///
+    /// [Rust APIの`AccentPhrase::is_interrogative`]: ../rust_api/voicevox_core/struct.AccentPhrase.html#structfield.is_interrogative
+    enable_interrogative_upspeak: bool,
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::voicevox_synthesizer_streaming_synthesis のデフォルトのオプションを生成する。
+///
+/// @returns デフォルト値が設定された ::VoicevoxStreamingSynthesisOptions
+///
+/// \no-orig-impl{voicevox_make_default_streaming_synthesis_options}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_make_default_streaming_synthesis_options()
+-> VoicevoxStreamingSynthesisOptions {
+    init_logger_once(LibMode::Pub);
+    Default::default()
+}
+
+/// 音声合成を都度行うことで、WAVデータを分割して返すストリーム。
+///
+/// <b>構築</b>(_construction_)は ::voicevox_synthesizer_streaming_synthesis
+/// で行い、<b>破棄</b>(_destruction_)は ::voicevox_synthesis_stream_delete で行う。
+///
+/// \orig-impl{VoicevoxSynthesisStream}
+#[derive(Debug, Educe)]
+#[educe(Default(expression = Self { _padding: MaybeUninit::uninit() }))]
+pub struct VoicevoxSynthesisStream {
+    _padding: MaybeUninit<[u8; 1]>,
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// AudioQueryからストリーミング音声合成を行う。
+///
+/// > [!WARNING]
+/// > ストリーミング音声合成にはいくつか注意事項がある。ユーザーガイドの[ストリーミング音声合成]を参照。
+///
+/// [ストリーミング音声合成]: https://github.com/VOICEVOX/voicevox_core/blob/main/docs/guide/user/usage.md#ストリーミング音声合成
+///
+/// @param [in] synthesizer 音声シンセサイザ
+/// @param [in] audio_query_json AudioQueryのJSON文字列
+/// @param [in] style_id スタイルID
+/// @param [in] options オプション
+/// @param [out] out_stream 構築先
+///
+/// @returns 結果コード。開始位置が範囲外の場合は \ref VOICEVOX_RESULT_START_OFFSET_OUT_OF_BOUNDS_ERROR 、
+///          区間長が短すぎる場合は \ref VOICEVOX_RESULT_SEGMENT_LENGTH_TOO_SHORT_ERROR
+///
+/// \example{
+/// 以下を参照。
+///
+/// - [Rust APIのコード例](../rust_api/voicevox_core/blocking/struct.Synthesizer.html#method.streaming_synthesis)
+/// - [Python APIのコード例](../python_api/autoapi/voicevox_core/blocking/index.html#voicevox_core.blocking.Synthesizer.streaming_synthesis)
+/// }
+///
+/// \safety{
+/// - `audio_query_json`はヌル終端文字列を指し、かつ<a href="#voicevox-core-safety">読み込みについて有効</a>でなければならない。
+/// - `out_stream`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_synthesizer_streaming_synthesis}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_synthesizer_streaming_synthesis(
+    synthesizer: *const VoicevoxSynthesizer,
+    audio_query_json: *const c_char,
+    style_id: VoicevoxStyleId,
+    options: VoicevoxStreamingSynthesisOptions,
+    out_stream: NonNull<NonNull<VoicevoxSynthesisStream>>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    into_result_code_with_error((|| {
+        // SAFETY: The safety contract must be upheld by the caller.
+        let audio_query_json = unsafe { CStr::from_ptr(audio_query_json) };
+        let audio_query = AudioQuery::validate_json(audio_query_json)?;
+        let VoicevoxStreamingSynthesisOptions {
+            start_offset,
+            segment_length,
+            enable_interrogative_upspeak,
+        } = options;
+
+        // `perform`は開始位置または区間長が不正な場合にパニックするため、先に検証する。
+        let Saturating(frame_length) = audio_query
+            .frame_length()
+            .enable_interrogative_upspeak(enable_interrogative_upspeak)
+            .calculate();
+        AudioSegmentation {
+            start_offset_in_secs: start_offset,
+            segment_length_in_secs: segment_length,
+        }
+        .validate(frame_length)
+        .map_err(|err| match err {
+            InvalidAudioSegmentationError::StartOffsetOutOfBounds { frame_length } => {
+                CApiError::StartOffsetOutOfBounds {
+                    start_offset,
+                    frame_length,
+                }
+            }
+            InvalidAudioSegmentationError::SegmentLengthTooShort => {
+                CApiError::SegmentLengthTooShort { segment_length }
+            }
+        })?;
+
+        let stream = synthesizer
+            .body()
+            .streaming_synthesis(&audio_query, StyleId::new(style_id))
+            .start_offset(start_offset)
+            .segment_length(segment_length)
+            .enable_interrogative_upspeak(enable_interrogative_upspeak)
+            .perform()?
+            .into_static();
+        let stream = VoicevoxSynthesisStream::new(stream.into());
+        // SAFETY: The safety contract must be upheld by the caller.
+        unsafe { out_stream.write_unaligned(stream) };
+        Ok(())
+    })())
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ストリームから次の要素を取得する。
+///
+/// 最初は必ず、WAVデータの先頭部分を示す44バイトのデータを返す。このときエラーが返されることはない。[Pythonの`wave`]のようなツールを利用すれば情報を読み取ることができる。音声をリアルタイムに再生するだけなら多くの場合この44バイトのデータは不要。
+///
+/// ２番目以降の要素からが`s16le`形式の音声波形。要素が要求されていない間は音声合成が行われない。そのため例えば再生バッファへの書き込みがスレッドを長時間ブロックする場合に、滞りなく音声合成し続けるためにFIFOキューなどを利用しなければならないことがある。このような対処を簡潔に行えるAPIを[#1467]で議論中。
+///
+/// [`AudioQuery::output_sampling_rate`]を低く調整することでダウンサンプルされる状態にしており、かつ
+/// ::VoicevoxStreamingSynthesisOptions::segment_length
+/// を極端に小さな値にしていた場合、`0`バイトの音声波形が得られることがある。このとき`output_chunk`には
+/// ::voicevox_empty_bytes が書き込まれる。
+///
+/// `output_chunk`に書き込まれた`1`バイト以上の音声波形の解放は ::voicevox_bytes_free で行う。
+///
+/// ストリームの終端に達した後は、何度呼んでも`output_chunk_length`に`0`、`output_chunk`に`NULL`を書き込んで
+/// \ref VOICEVOX_RESULT_OK
+/// を返す。終端に達したかどうかは、`output_chunk`が`NULL`かどうかで判定すること。
+///
+/// [Pythonの`wave`]: https://docs.python.org/3/library/wave.html
+/// [#1467]: https://github.com/VOICEVOX/voicevox_core/issues/1467
+/// [`AudioQuery::output_sampling_rate`]: ../rust_api/voicevox_core/struct.AudioQuery.html#structfield.output_sampling_rate
+///
+/// @param [in] stream ストリーム
+/// @param [out] output_chunk_length 要素のバイト長
+/// @param [out] output_chunk 要素の出力先。終端では`NULL`
+///
+/// @returns 結果コード。推論に失敗した場合は \ref VOICEVOX_RESULT_RUN_MODEL_ERROR
+///
+/// \safety{
+/// - `output_chunk_length`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// - `output_chunk`は<a href="#voicevox-core-safety">書き込みについて有効</a>でなければならない。
+/// }
+///
+/// \orig-impl{voicevox_synthesis_stream_next}
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn voicevox_synthesis_stream_next(
+    stream: *const VoicevoxSynthesisStream,
+    output_chunk_length: NonNull<usize>,
+    output_chunk: NonNull<*mut u8>,
+) -> VoicevoxResultCode {
+    init_logger_once(LibMode::Pub);
+    into_result_code_with_error((|| {
+        let stream = stream.body();
+        let chunk = stream.lock().next().transpose()?;
+        // SAFETY: The caller provides writable outputs. `NonNull<u8>` has the same layout as
+        // `*mut u8`.
+        unsafe {
+            if let Some(chunk) = chunk {
+                U8_SLICE_OWNER.own_and_lend(chunk, output_chunk.cast(), output_chunk_length);
+            } else {
+                output_chunk_length.write_unaligned(0);
+                output_chunk.write_unaligned(ptr::null_mut());
+            }
+        }
+        Ok(())
+    })())
+}
+
+// SAFETY: voicevox_core_c_apiを構成するライブラリの中に、これと同名のシンボルは存在しない
+/// ::VoicevoxSynthesisStream を<b>破棄</b>(_destruct_)する。
+///
+/// 破棄対象への他スレッドでのアクセスが存在する場合、それらがすべて終わるのを待ってから破棄する。
+///
+/// この関数の呼び出し後に破棄し終えた対象にアクセスすると、プロセスを異常終了する。
+///
+/// @param [in] stream 破棄対象。nullable
+///
+/// \no-orig-impl{voicevox_synthesis_stream_delete}
+#[unsafe(no_mangle)]
+pub extern "C" fn voicevox_synthesis_stream_delete(stream: *mut VoicevoxSynthesisStream) {
+    init_logger_once(LibMode::Pub);
+    stream.drop_body();
 }
 
 /// ::voicevox_synthesizer_tts のオプション。
@@ -2745,6 +2961,7 @@ pub unsafe extern "C" fn voicevox_json_free(json: *mut c_char) {
 /// - `bytes`がヌルポインタでないならば、以下のAPIで得られたポインタでなくてはいけない。
 ///     - ::voicevox_synthesizer_render
 ///     - ::voicevox_synthesizer_synthesis
+///     - ::voicevox_synthesis_stream_next
 ///     - ::voicevox_synthesizer_tts
 ///     - ::voicevox_synthesizer_tts_from_kana
 ///     - ::voicevox_synthesizer_frame_synthesis
@@ -2769,6 +2986,7 @@ pub extern "C" fn voicevox_bytes_free(bytes: *mut u8) {
 /// - `wav`がヌルポインタでないならば、以下のAPIで得られたポインタでなくてはいけない。
 ///     - ::voicevox_synthesizer_render
 ///     - ::voicevox_synthesizer_synthesis
+///     - ::voicevox_synthesis_stream_next
 ///     - ::voicevox_synthesizer_tts
 ///     - ::voicevox_synthesizer_tts_from_kana
 ///     - ::voicevox_synthesizer_frame_synthesis
