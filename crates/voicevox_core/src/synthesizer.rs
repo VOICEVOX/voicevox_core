@@ -819,6 +819,10 @@ impl<A: infer::AsyncExt> AsInner for InnerRefWithoutTextAnalyzer<'_, A> {
     }
 }
 
+const SHRUNK_MEMORY_THRESHOLD_PHONEME_LENGTH: usize = 255;
+const SHRUNK_MEMORY_THRESHOLD_TALK_FRAME_LENGTH: usize = 1500;
+const SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH: usize = 2000;
+
 impl<A: infer::AsyncExt, R: InferenceRuntime>
     MaybeLegacyInferer<A, R, TalkDomain, StreamingTalkDomain>
 {
@@ -974,6 +978,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         &self,
         phoneme_vector: Array1<i64>,
     ) -> crate::Result<Vec<PositiveFinite<f32>>> {
+        let shrunk_memory = phoneme_vector.len() > SHRUNK_MEMORY_THRESHOLD_PHONEME_LENGTH;
         // `TalkDomain`と`StreamingTalkDomain`の両方がある場合、`TalkDomain`を優先
         let output = match self {
             Self::Legacy(inferer) => {
@@ -983,6 +988,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                             phoneme_list: phoneme_vector,
                             speaker_id: inner_voice_id.to_speaker_id(),
                         },
+                        shrunk_memory,
                         A::LIGHT_INFERENCE_CANCELLABLE,
                     )
                     .await?;
@@ -995,6 +1001,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                             phoneme_list: phoneme_vector,
                             speaker_id: inner_voice_id.to_speaker_id(),
                         },
+                        shrunk_memory,
                         A::LIGHT_INFERENCE_CANCELLABLE,
                     )
                     .await?;
@@ -1024,6 +1031,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         start_accent_phrase_vector: Array1<i64>,
         end_accent_phrase_vector: Array1<i64>,
     ) -> crate::Result<Vec<NonNaNFinite<f32>>> {
+        let shrunk_memory = length > SHRUNK_MEMORY_THRESHOLD_PHONEME_LENGTH;
         let output = match self {
             Self::Legacy(inferer) => {
                 let talk::PredictIntonationOutput { f0_list } = inferer
@@ -1038,6 +1046,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                             end_accent_phrase_list: end_accent_phrase_vector,
                             speaker_id: inner_voice_id.to_speaker_id(),
                         },
+                        shrunk_memory,
                         A::LIGHT_INFERENCE_CANCELLABLE,
                     )
                     .await?;
@@ -1056,6 +1065,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                             end_accent_phrase_list: end_accent_phrase_vector,
                             speaker_id: inner_voice_id.to_speaker_id(),
                         },
+                        shrunk_memory,
                         A::LIGHT_INFERENCE_CANCELLABLE,
                     )
                     .await?;
@@ -1101,6 +1111,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                             phoneme: phoneme_with_padding,
                             speaker_id: inner_voice_id.to_speaker_id(),
                         },
+                        length_with_padding.get() > SHRUNK_MEMORY_THRESHOLD_TALK_FRAME_LENGTH,
                         cancellable,
                     )
                     .await?;
@@ -1204,6 +1215,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
                     phoneme: phoneme_with_padding,
                     speaker_id: inner_voice_id.to_speaker_id(),
                 },
+                length_with_padding > SHRUNK_MEMORY_THRESHOLD_TALK_FRAME_LENGTH,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1268,8 +1280,13 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, StreamingTalkDomain>
         let Some(frame_length) = NonZero::new(spec.nrows()) else {
             return Ok(Array1::zeros(0));
         };
+        let shrunk_memory = frame_length.get() > SHRUNK_MEMORY_THRESHOLD_TALK_FRAME_LENGTH;
         let RenderAudioSegmentOutput { wave } = self
-            .run(|_| RenderAudioSegmentInput { spec }, cancellable)
+            .run(
+                |_| RenderAudioSegmentInput { spec },
+                shrunk_memory,
+                cancellable,
+            )
             .await?;
         check_actual_sampling_rate(
             wave.len(),
@@ -1447,6 +1464,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
         vowel: Array1<i64>,
         note_duration: Array1<i64>,
     ) -> crate::Result<Array1<i64>> {
+        let shrunk_memory = note_duration.sum() > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH as i64;
         let consonant_lengths = match self {
             Self::Legacy(inferer) => {
                 let singing_teacher_v1::PredictSingConsonantLengthOutput { consonant_lengths } =
@@ -1458,6 +1476,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                                 note_durations: note_duration.into_one_row(),
                                 speaker_id: inner_voice_id.to_speaker_id(),
                             },
+                            shrunk_memory,
                             A::LIGHT_INFERENCE_CANCELLABLE,
                         )
                         .await?;
@@ -1473,6 +1492,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime>
                                 note_durations: note_duration.into_one_row(),
                                 speaker_id: inner_voice_id.to_speaker_id(),
                             },
+                            shrunk_memory,
                             A::LIGHT_INFERENCE_CANCELLABLE,
                         )
                         .await?;
@@ -1491,6 +1511,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV1Doma
         phoneme: Array1<i64>,
         note: Array1<i64>,
     ) -> crate::Result<Array1<f32>> {
+        let frame_length = phoneme.len().max(note.len());
+        let shrunk_memory = frame_length > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
         let singing_teacher_v1::PredictSingF0V1Output { f0s } = self
             .run(
                 |inner_voice_id| singing_teacher_v1::PredictSingF0V1Input {
@@ -1498,6 +1520,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV1Doma
                     notes: note.into_one_row(),
                     speaker_id: inner_voice_id.to_speaker_id(),
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1512,6 +1535,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV1Doma
         note: Array1<i64>,
         f0: Array1<f32>,
     ) -> crate::Result<Array1<f32>> {
+        let frame_length = phoneme.len().max(note.len()).max(f0.len());
+        let shrunk_memory = frame_length > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
         let singing_teacher_v1::PredictSingVolumeV1Output { volumes } = self
             .run(
                 |inner_voice_id| singing_teacher_v1::PredictSingVolumeV1Input {
@@ -1520,6 +1545,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV1Doma
                     frame_f0s: f0.into_one_row(),
                     speaker_id: inner_voice_id.to_speaker_id(),
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1541,6 +1567,8 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV2Doma
             return Ok(Array1::zeros(note.len()));
         }
 
+        let frame_length = phoneme.len().max(note.len()).max(initial_noise.len());
+        let shrunk_memory = frame_length > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
         let singing_teacher_v2::PredictSingF0V2Output { f0s } = self
             .run(
                 |inner_voice_id| singing_teacher_v2::PredictSingF0V2Input {
@@ -1549,6 +1577,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV2Doma
                     speaker_id: inner_voice_id.to_speaker_id(),
                     initial_noises: initial_noise.into_one_row(),
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1565,6 +1594,13 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV2Doma
         tension: Array1<f32>,
         initial_noise: Array1<f32>,
     ) -> crate::Result<Array1<f32>> {
+        let frame_length = phoneme
+            .len()
+            .max(note.len())
+            .max(f0.len())
+            .max(tension.len())
+            .max(initial_noise.len());
+        let shrunk_memory = frame_length > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
         let singing_teacher_v2::PredictSingVolumeV2Output { volumes } = self
             .run(
                 |inner_voice_id| singing_teacher_v2::PredictSingVolumeV2Input {
@@ -1575,6 +1611,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, SingingTeacherV2Doma
                     frame_tensions: tension.into_one_row(),
                     initial_noises: initial_noise.into_one_row(),
                 },
+                shrunk_memory,
                 A::LIGHT_INFERENCE_CANCELLABLE,
             )
             .await?;
@@ -1596,6 +1633,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, FrameDecodeV1Domain>
         let Some(frame_length) = NonZero::new(frame_length) else {
             return Ok(Array1::zeros(0));
         };
+        let shrunk_memory = frame_length.get() > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
 
         let frame_decode_v1::SfDecodeV1Output { wav } = self
             .run(
@@ -1605,6 +1643,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, FrameDecodeV1Domain>
                     frame_volumes: volume.into_one_row(),
                     speaker_id: inner_voice_id.to_speaker_id(),
                 },
+                shrunk_memory,
                 cancellable,
             )
             .await?;
@@ -1633,6 +1672,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, FrameDecodeV2Domain>
         let Some(frame_length) = NonZero::new(frame_length) else {
             return Ok(Array1::zeros(0));
         };
+        let shrunk_memory = frame_length.get() > SHRUNK_MEMORY_THRESHOLD_SONG_FRAME_LENGTH;
 
         let frame_decode_v2::SfDecodeV2Output { wav } = self
             .run(
@@ -1643,6 +1683,7 @@ impl<A: infer::AsyncExt, R: InferenceRuntime> Inferer<A, R, FrameDecodeV2Domain>
                     speaker_id: inner_voice_id.to_speaker_id(),
                     frame_tensions: tension.into_one_row(),
                 },
+                shrunk_memory,
                 cancellable,
             )
             .await?;

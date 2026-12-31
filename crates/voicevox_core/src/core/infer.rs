@@ -27,6 +27,7 @@ pub(crate) trait AsyncExt: Async {
 
     fn run_session<R: InferenceRuntime>(
         ctx: R::RunContext,
+        shrunk_memory: bool,
         cancellable: Self::Cancellable,
     ) -> impl Future<Output = anyhow::Result<Vec<OutputTensor>>> + Send;
 }
@@ -38,9 +39,10 @@ impl AsyncExt for SingleTasked {
 
     async fn run_session<R: InferenceRuntime>(
         ctx: R::RunContext,
+        shrunk_memory: bool,
         (): Self::Cancellable,
     ) -> anyhow::Result<Vec<OutputTensor>> {
-        R::run_blocking(ctx)
+        R::run_blocking(ctx, shrunk_memory)
     }
 }
 
@@ -51,9 +53,10 @@ impl AsyncExt for BlockingThreadPool {
 
     async fn run_session<R: InferenceRuntime>(
         ctx: R::RunContext,
+        shrunk_memory: bool,
         cancellable: Self::Cancellable,
     ) -> anyhow::Result<Vec<OutputTensor>> {
-        R::run_async(ctx, cancellable).await
+        R::run_async(ctx, shrunk_memory, cancellable).await
     }
 }
 
@@ -88,10 +91,14 @@ pub(crate) trait InferenceRuntime: 'static {
         Vec<ParamInfo<OutputScalarKind>>,
     )>;
 
-    fn run_blocking(ctx: Self::RunContext) -> anyhow::Result<Vec<OutputTensor>>;
+    fn run_blocking(
+        ctx: Self::RunContext,
+        shrunk_memory: bool,
+    ) -> anyhow::Result<Vec<OutputTensor>>;
 
     fn run_async(
         ctx: Self::RunContext,
+        shrunk_memory: bool,
         cancellable: bool,
     ) -> impl Future<Output = anyhow::Result<Vec<OutputTensor>>> + Send;
 }
