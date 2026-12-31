@@ -56,6 +56,7 @@ bypass = [
     { name = "fs-err", version = "2", build-script = "f1d5a299d68f91e26fbe9dd642dfcd00e122ec9cb999d4a4b38c6d7200fb9763" }, # https://docs.rs/crate/fs-err/2.11.0/source/build.rs
     { name = "generic-array", version = "0.14", build-script = "08fa30c4a2c1ad24fe5f987e721dfb20131f45ea5b5dc3e836dcf88a8e33248c" }, # https://docs.rs/crate/generic-array/0.14.6/source/build.rs
     { name = "getrandom", version = "0.3", build-script = "9280e324b69c0c80c65de8074046104ac561cbfe0b7856e02a939e491936aaac" }, # https://docs.rs/crate/getrandom/0.3.3/source/build.rs
+    { name = "getrandom", version = "0.4", build-script = "662faa06d7b2a9c5bea2c17a127a90e00b9f9b31105b0360da516e47cf816e95" }, # https://docs.rs/crate/getrandom/0.4.4/source/build.rs
     { name = "httparse", version = "1", build-script = "eba8e341d746a6cf54249c62afe9eb237e7c21fcf9937223e894549e3a34d489" }, # https://docs.rs/crate/httparse/1.10.1/source/build.rs
     { name = "libc", version = "0.2", build-script = "e70593206df4d2a3138eab463567e0ae8f91c1bea565da4ab5370ea8986840ac" }, # https://docs.rs/crate/libc/0.2.191/source/build.rs
     { name = "libm", version = "0.2", build-script = "2e1393133eb5f84f5a9278b3d68acb31552da924b0c1fdf77b4af583f82afb22" }, # https://docs.rs/crate/libm/0.2.6/source/build.rs
