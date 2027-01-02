@@ -23,6 +23,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
+      - name: Install Graphviz
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y graphviz
+      - name: Install Doxygen
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fLO --retry 3 --retry-delay 5 \
+              "https://github.com/doxygen/doxygen/releases/download/Release_1_18_0/doxygen-1.18.0.linux.bin.tar.gz"
+          echo "14fa81bdc34171edb5f1f02b1d60e74802f0439b77fa44e592565d517d72df90  doxygen-1.18.0.linux.bin.tar.gz" | sha256sum --check
+          tar -xzf doxygen-1.18.0.linux.bin.tar.gz doxygen-1.18.0/bin/doxygen
+          echo "$RUNNER_TEMP/doxygen-1.18.0/bin" >> "$GITHUB_PATH"
       - name: Set up Rust
         uses: ./.github/actions/rust-toolchain-from-file
       - name: Set up nightly Rust
@@ -56,10 +68,9 @@ jobs:
           mv target/x86_64-unknown-linux-gnu/doc public/apis/rust_api
       - name: cp crates/voicevox_core_c_api/include/voicevox_core.h
         run: cp crates/voicevox_core_c_api/include/voicevox_core.h docs/ghpages/apis/c_api/doxygen/
-      - name: Generate doxygen document
-        uses: mattnotmitt/doxygen-action@b84fe17600245bb5db3d6c247cc274ea98c15a3b # v1.12.0
-        with:
-          working-directory: "docs/ghpages/apis/c_api/doxygen"
+      - name: Generate Doxygen document
+        working-directory: docs/ghpages/apis/c_api/doxygen
+        run: doxygen
       - name: Build voicevox_core_python_api
         run: maturin develop --manifest-path ./crates/voicevox_core_python_api/Cargo.toml --locked
       - name: Generate Sphinx document

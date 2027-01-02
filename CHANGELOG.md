@@ -17,6 +17,10 @@
 [@phenylshima]: https://github.com/phenylshima
 -->
 
+### Changed
+
+- \[C\] APIドキュメントに使っているDoxygenがv1.12.0-r0からv1.18.0になります ([#1533])。
+
 ## [0.17.3] - 2026-12-31 (+09:00)
 
 主な変更点とその解説については、[GitHub Releaseの本文](https://github.com/VOICEVOX/voicevox_core/releases/tag/0.17.3)をご覧ください。
@@ -1702,6 +1706,7 @@ Windows版ダウンローダーのビルドに失敗しています。
 [#1517]: https://github.com/VOICEVOX/voicevox_core/pull/1517
 [#1518]: https://github.com/VOICEVOX/voicevox_core/pull/1518
 [#1520]: https://github.com/VOICEVOX/voicevox_core/pull/1520
+[#1533]: https://github.com/VOICEVOX/voicevox_core/pull/1533
 
 [VOICEVOX/onnxruntime-builder#25]: https://github.com/VOICEVOX/onnxruntime-builder/pull/25
 
